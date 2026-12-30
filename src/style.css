@@ -45,3 +45,43 @@ body{background-color:#6e25e7;background-image:radial-gradient(#a164ff 1.7px,tra
   .stage[data-camera="play"] .callout{left:48%;top:5%}
   .stage[data-camera="play"] .judgment{left:61%;top:22%}
 }
+
+/* Opening tap, how-to and practice */
+.splash{position:fixed;inset:0;z-index:100;width:100%;border:0;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;background:repeating-conic-gradient(from 3deg at 50% 52%,#7429ef 0 15deg,#5017be 15deg 30deg);color:#fff;font-weight:1000}
+.splash[hidden]{display:none}
+.splash-title{font-size:clamp(42px,12vw,92px);letter-spacing:-.09em;line-height:1.1;white-space:nowrap;color:#00efff;-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:4px 5px 0 var(--ink),7px 8px 0 #ff2ba7;transform:rotate(-4deg)}
+.splash-title i{font-style:normal;color:#ffeb00}.splash-title b{color:#ff3eb6;font-weight:inherit}
+.splash-face{display:block;width:min(88vw,520px);aspect-ratio:840/464;border:4px solid var(--ink);border-radius:20px;box-shadow:6px 7px 0 var(--ink);background:url(../assets/characters.png) center/cover}
+.splash-heart{display:none}
+.splash-tap{background:#b8ff00;color:var(--ink);border:4px solid var(--ink);border-radius:60px;padding:12px 44px;font-size:32px;box-shadow:5px 6px 0 var(--ink);animation:tap-bounce .97s infinite ease-in-out}
+.splash small{font-size:13px}
+@keyframes tap-bounce{0%,100%{scale:1}50%{scale:1.09}}
+.how-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px}
+.how-steps li{display:flex;align-items:center;gap:9px;font-size:12px;line-height:1.35}
+.how-card .how-chip{min-width:92px;font-size:13px;font-weight:1000}.how-chip.gold{background:#ffe900}
+.how-steps strong{color:#a3005c;font-weight:1000}
+.controls{flex-direction:column;align-items:center;gap:20px}
+.practice-btn{background:#fffef4;border:3px solid var(--ink);border-radius:30px;padding:8px 18px;font-size:13px;box-shadow:3px 3px 0 var(--ink);min-height:44px}.practice-btn b{color:#d4007f;font-size:15px}
+.app:not([data-mode=idle]) .practice-btn{display:none}
+.alt-btn{display:block;margin:12px auto 0;background:none;border:0;text-decoration:underline;font-size:14px;font-weight:900;padding:8px 14px}.alt-btn[hidden]{display:none}
+.guide{position:absolute;left:0;right:0;bottom:0;z-index:5;background:#190829e0;color:#fff;text-align:center;font-size:clamp(13px,2.3vw,20px);padding:7px 8px;font-weight:1000}.guide[hidden]{display:none}
+.suki{position:absolute;right:5%;top:12%;z-index:3;background:#ffe900;border:2.5px solid var(--ink);border-radius:16px 16px 16px 4px;padding:3px 11px;font-size:clamp(14px,2.4vw,23px);font-weight:1000;box-shadow:2px 2px 0 var(--ink);transform:rotate(7deg);pointer-events:none}.suki[hidden]{display:none}
+@media(max-width:650px){
+  .overlay{position:fixed;z-index:60}.overlay-card{padding:18px 24px 14px}.overlay-card p{font-size:15px;line-height:1.7}.overlay-card h2{font-size:30px}.start-btn{font-size:17px;padding:12px 20px}
+  .heading{margin:10px 0 12px}.heading p{font-size:12px}
+  .app[data-mode=idle] .score-card{display:none}.app:not([data-mode=idle]) .how-card{display:none}
+  .app[data-mode=idle] .how-card{order:-1}
+  .how-card h2{display:none}.how-steps{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+  .how-steps li{flex-direction:column;gap:5px;text-align:center;font-size:12px;position:relative}
+  .how-steps li+li:before{content:"▶";position:absolute;left:-8px;top:7px;font-size:10px}
+  .how-card .how-chip{min-width:0;width:92%;padding:4px 0}.how-card p{text-align:center;margin-top:8px;font-size:11px}
+}
+@media(max-width:650px){
+  /* Everything needed fits one phone screen: title + how-to + start, then score + stage + button. */
+  .eyebrow{display:none}.game-layout{gap:12px}
+  .app[data-mode=idle] :is(.stage-head,.timing-wrap){display:none}
+  .app[data-mode=idle] .controls{padding-top:12px;border-top:3px solid var(--ink);gap:18px}
+  .app:not([data-mode=idle]) .heading{display:none}.app:not([data-mode=idle]) .topbar{margin-bottom:12px}
+  .app[data-mode=practice] :is(.score-card,.progress-card){display:none}
+}
+@media(prefers-reduced-motion:reduce){.splash-tap{animation:none}}

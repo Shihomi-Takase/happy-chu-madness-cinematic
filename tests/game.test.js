@@ -13,7 +13,7 @@ class Element{
   focus(){}
   get lastElementChild(){return this.children.at(-1)}
 }
-const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live"];
+const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live","app","splash","practiceBtn","altBtn","guide","suki"];
 const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
 for(let i=0;i<4;i++){const el=new Element();el.appendChild(new Element());els.levels.appendChild(el)}
 // Optional native Canvas rendering for an artwork preview. The regression test also works without native canvas.
@@ -37,7 +37,9 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  assert.equal(els.stage.attributes["data-camera"],"intro");
  if(native&&process.env.PREVIEW_PATH)fs.writeFileSync(process.env.PREVIEW_PATH,native.toBuffer("image/png"));
  await els.soundBtn.listeners.click(); // mute, ensuring deterministic simulation
- await els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}});
+ await els.splash.listeners.click();
+ assert.equal(els.splash.hidden,true);
+ await els.hitBtn.listeners.click({detail:1});
  await Promise.resolve();
  assert.equal(els.overlay.hidden,true);
  assert.equal(els.hitBtn.disabled,false);
@@ -55,16 +57,16 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  assert.equal(els.score.textContent,"100");
  if(native&&process.env.PREVIEW_DIR){frame(c.notes[0].time+.11);fs.writeFileSync(path.join(process.env.PREVIEW_DIR,"success.png"),native.toBuffer("image/png"));}
  // Intentional stray press loses points.
- frame(c.notes[0].time+.40);tap();
+ frame(c.notes[0].time+.30);tap();
  assert.equal(els.score.textContent,"65");
  assert.ok(els.judgment.innerHTML.includes("ズコーッ"));
- if(native&&process.env.PREVIEW_DIR){frame(c.notes[0].time+.50);fs.writeFileSync(path.join(process.env.PREVIEW_DIR,"miss.png"),native.toBuffer("image/png"));}
+ if(native&&process.env.PREVIEW_DIR){frame(c.notes[0].time+.40);fs.writeFileSync(path.join(process.env.PREVIEW_DIR,"miss.png"),native.toBuffer("image/png"));}
  // Pause/resume must preserve the chart time.
- frame(4.3);els.pauseBtn.listeners.click();
+ const mid=c.notes[0].time+.6;frame(mid);els.pauseBtn.listeners.click();
  assert.equal(els.overlay.hidden,false);
  assert.equal(els.hitBtn.disabled,true);
- frame(4.3);assert.equal(els.stage.attributes["data-camera"],"play");
- time=8.3;await els.startBtn.listeners.click();
+ frame(mid);assert.equal(els.stage.attributes["data-camera"],"play");
+ time=mid+4;await els.startBtn.listeners.click();
  const shift=4;
  frame(c.notes[1].time+shift);tap();
  assert.equal(els.perfect.textContent,2);
@@ -83,5 +85,15 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  assert.equal(els.score.textContent,"0");
  assert.equal(els.perfect.textContent,0);
  assert.equal(els.progressText.textContent,"0 / 46");
- console.log("PASS: complete run, successful timing, misses, pause/resume, high score, retry and Canvas draw.");
+ // Practice: two demo kisses play themselves, four count, nothing is scored or saved.
+ const {practiceChart}=require("../src/chart"),before=storage["happy-chu-madness-best-v1"];
+ els.pauseBtn.listeners.click();await els.altBtn.listeners.click();
+ assert.equal(els.app.attributes["data-mode"],"idle");
+ await els.practiceBtn.listeners.click();const t0=time,p=practiceChart();
+ for(const n of p.notes){frame(t0+n.time);if(!n.demo)tap();frame(t0+n.time+.1)}
+ frame(t0+p.duration+.01);
+ assert.ok(els.overlayText.innerHTML.includes("4回</strong> 成功"));
+ assert.equal(els.score.textContent,"0");assert.equal(storage["happy-chu-madness-best-v1"],before);
+ await els.startBtn.listeners.click();assert.equal(els.progressText.textContent,"0 / 46");
+ console.log("PASS: practice, complete run, successful timing, misses, pause/resume, high score, retry and Canvas draw.");
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,31 +1,47 @@
-/* Original rhythm charts. Every timing is in seconds relative to the game clock. */
+/* Original rhythm charts, written in beats so every "チュッ！" lands on the music.
+   tools/render-music.py reads this file to render the matching songs. */
 (function(root) {
+  // chu: beats after "ハッピー！" (which is always beat 0). len: beats until the next call.
+  const bar=(...chu)=>({chu,len:4});
   const levels = [
-    {name:"NORMAL？", groups:[[.92],[.92],[.92],[.92],[.92],[.92],[.92],[.92]], gap:.95, window:.23},
-    {name:"暴走するくちばし", groups:[[.65],[.65],[.65],[.65],[.65],[.65],[.65],[.65]], gap:.65, window:.21},
-    {name:"変則宇宙電波", groups:[[.54],[.93],[.47],[.76],[.56,.47],[.87],[.48,.55],[.69]], gap:.72, window:.20},
-    {name:"MADNESS MAX！", groups:[[.49,.35],[.78,.37,.35],[.48],[.61,.34,.34],[.43,.44],[.9,.38],[.45,.34,.40],[.52,.34,.34,.34]], gap:.66, window:.185}
+    {name:"NORMAL？", bpm:126, window:.23, groups:Array.from({length:8},()=>bar(2))},
+    {name:"暴走するくちばし", bpm:148, window:.21, groups:Array.from({length:8},()=>bar(2))},
+    {name:"変則宇宙電波", bpm:148, window:.20, groups:[bar(2),bar(1.5),bar(2.5),bar(2),bar(1.5,2.5),bar(2.5),bar(1.5,3),bar(1.5)]},
+    {name:"MADNESS MAX！", bpm:162, window:.18, groups:[bar(2,3),bar(1.5,2.5,3.5),bar(2),bar(1.5,2.5,3.5),bar(2,3),bar(1.5,3),bar(1.5,2.5,3.5),{chu:[2,3,4,5],len:8}]}
   ];
-  function chart() {
-    let t=2.7, id=0;
-    const notes=[], cues=[], stages=[];
-    for (let i=0;i<levels.length;i++) {
-      const level=levels[i];
-      stages.push({index:i, start:t-.6, name:level.name});
-      for (const group of level.groups) {
+  const practiceLevels = [
+    {name:"おてほん", bpm:112, window:.26, demo:true, groups:[bar(2),bar(2)]},
+    {name:"きみの番！", bpm:112, window:.26, groups:[bar(2),bar(2),bar(2),bar(2)]}
+  ];
+  function build(list,introBeats,practice) {
+    let t=0,id=0;
+    const notes=[],cues=[],stages=[],sections=[],count=[];
+    const section=(kind,level,beats)=>{const bpm=list[level].bpm;sections.push({kind,level,start:t,bpm,beats});return 60/bpm};
+    const introBeat=section("intro",0,introBeats);
+    for(let i=0;i<4;i++)count.push(t+(introBeats-4+i)*introBeat);
+    t+=introBeats*introBeat;
+    const introEnd=t;
+    list.forEach((level,i)=>{
+      const start=i?t:0;
+      if(i){const b=section("fill",i,4);t+=4*b}
+      stages.push({index:i,start,play:t,name:level.name,demo:!!level.demo});
+      const total=level.groups.reduce((a,x)=>a+x.len,0), beat=section("stage",i,total);
+      for(const group of level.groups) {
         cues.push({time:t,type:"happy",level:i});
-        t+=group[0];
-        for(let j=0;j<group.length;j++) {
-          if(j>0)t+=group[j];
-          const note={id:id++,time:t,level:i,window:level.window,status:"pending"};
-          notes.push(note);cues.push({time:t,type:"chu",level:i,noteId:note.id});
-        }
-        t+=level.gap;
+        group.chu.forEach((b,j)=>{
+          const note={id:id++,time:t+b*beat,level:i,window:level.window,status:"pending",demo:!!level.demo,suki:null};
+          // Popo answers "すき" one beat later, only where it cannot cover the next call.
+          if(j===group.chu.length-1&&group.len-b>=2)note.suki=note.time+beat;
+          notes.push(note);cues.push({time:note.time,type:"chu",level:i,noteId:note.id});
+        });
+        t+=group.len*beat;
       }
-      if(i!==levels.length-1)t+=1.4;
-    }
-    return {notes,cues,stages,duration:t+.45};
+    });
+    t+=4*section("outro",list.length-1,4);
+    return {notes,cues,stages,sections,count,introEnd,duration:t,practice:!!practice};
   }
+  const chart=()=>build(levels,8,false);
+  const practiceChart=()=>build(practiceLevels,4,true);
   function grade(error, level) {
     const abs=Math.abs(error);
     const perfect=[.075,.070,.065,.058][level];
@@ -40,13 +56,13 @@
   function nearest(notes,t) {
     let best=null;
     for(const n of notes) {
-      if(n.status!=="pending")continue;
+      if(n.status!=="pending"||n.demo)continue;
       if(n.time-t>n.window)break;
       if(Math.abs(n.time-t) <= n.window && (!best||Math.abs(n.time-t)<Math.abs(best.time-t)))best=n;
     }
     return best;
   }
-  const api={levels,chart,grade,points,nearest};
+  const api={levels,practiceLevels,chart,practiceChart,grade,points,nearest};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.HappyChart=api;
 })(typeof window!=="undefined"?window:globalThis);

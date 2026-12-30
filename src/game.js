@@ -1,12 +1,13 @@
 (() => {
   "use strict";
   const $=id=>document.getElementById(id);
-  const {chart,grade,points,nearest}=window.HappyChart;
+  const {chart,practiceChart,grade,points,nearest}=window.HappyChart;
   const canvas=$("scene"), g=canvas.getContext("2d");
   const W=840,H=464, INK="#190829", BLUE="#00e6f3", YELLOW="#ffeb00", PINK="#ff2ba7";
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let data=chart(), state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
+  let data=chart(), mode="main", state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
   let activeLevel=0, nextAudio=0, offset=0, anchor=0, audioCtx=null, buffers={}, activeSources=new Set(), soundOn=true;
+  let master=null, musicBus=null, music=null, ctxZero=null, opened=false, sukiAt=-Infinity, primary=null, secondary=null;
   let lastEffect=null, lastCue={type:"idle",time:-Infinity}, pauseReason="", high=loadHigh(), lastPress=-Infinity, startBusy=false;
   function loadHigh(){try{return Number(localStorage.getItem("happy-chu-madness-best-v1"))||0}catch{return 0}}
   function saveHigh(){if(score>high){high=score;try{localStorage.setItem("happy-chu-madness-best-v1",String(high))}catch{}}$("best").textContent=high.toLocaleString("ja-JP")}
@@ -17,148 +18,234 @@
     $("combo").innerHTML=combo+"<span> HIT</span>";
     $("perfect").textContent=perfect;
     const n=perfect+good+misses;
-    $("progressText").textContent=n+" / "+data.notes.length;
-    $("progressBar").style.width=(n/data.notes.length*100)+"%";
+    const total=data.notes.filter(x=>!x.demo).length;
+    $("progressText").textContent=n+" / "+total;
+    $("progressBar").style.width=(n/total*100)+"%";
   }
   function updateStage(index){
     activeLevel=index;
     $("levelTag").textContent="STAGE "+String(index+1).padStart(2,"0");
     $("levelName").textContent=data.stages[index].name;
+    if(data.practice){$("levelTag").textContent="れんしゅう";$("guide").textContent=data.stages[index].demo?"みててね！「チュッ！」の声で押すよ":"きみの番！「チュッ！」の声と同時に押そう";return}
     $("stage").setAttribute("data-level",String(index+1));
     [...$("levels").children].forEach((el,i)=>{el.classList.toggle("active",i===index);el.classList.toggle("done",i<index);el.lastElementChild.textContent=i===index?"●":i<index?"✓":"○"});
   }
-  function overlay(title,text,button,small,symbol="✦"){
+  function setMode(m){$("app").setAttribute("data-mode",m)}
+  function overlay(title,text,button,small,symbol="✦",main=()=>start("main"),alt=null,altFn=null){
+    primary=main;secondary=altFn;$("altBtn").hidden=!alt;if(alt)$("altBtn").textContent=alt;
     $("overlayTitle").textContent=title;$("overlayText").innerHTML=text;$("startBtn").innerHTML=button+' <span>▶</span>';
     $("overlaySmall").textContent=small;$("overlaySymbol").textContent=symbol;$("overlay").hidden=false;
   }
+  // ---- Audio. Songs start with a click (see tools/render-music.py): finding it after decoding
+  // cancels the MP3 encoder delay, which differs between browsers.
+  const LEAD=.2, TITLE_LOOP=64*60/124, VOICE_RATE=[1,1.03,1,1.05];
+  const files={};
+  if(typeof fetch==="function")for(const name of ["title","game","practice"])files[name]=fetch("assets/music/"+name+".mp3?v=2").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null);
+  const songs={};
+  function loadSong(name){
+    return songs[name]||(songs[name]=(async()=>{
+      const bytes=await files[name];if(!bytes)return null;
+      const buffer=await new Promise((ok,no)=>{const p=audioCtx.decodeAudioData(bytes,ok,no);if(p&&p.catch)p.catch(no)});
+      const d=buffer.getChannelData(0),n=Math.min(d.length,Math.floor(buffer.sampleRate*.27));let peak=0,at=0;
+      for(let i=0;i<n;i++)if(Math.abs(d[i])>peak){peak=Math.abs(d[i]);at=i}
+      return {buffer,zero:at/buffer.sampleRate+LEAD};
+    })().catch(()=>null));
+  }
   async function ensureAudio(){
-    if(!soundOn && !audioCtx)return;
     if(!audioCtx){
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!AC)return;
       try{audioCtx=new AC({latencyHint:"interactive"})}catch{return}
+      const limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-8;limiter.ratio.value=8;limiter.attack.value=.003;limiter.release.value=.12;
+      master=audioCtx.createGain();master.gain.value=soundOn?.85:0;master.connect(limiter).connect(audioCtx.destination);
     }
     try{
-      await audioCtx.resume();
+      await Promise.race([audioCtx.resume(),new Promise(r=>setTimeout(r,800))]);
       if(!buffers.happy){
         const decode=async name=>{
           const s=atob(window.CUE_VOICES[name]);const a=new Uint8Array(s.length);
           for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
           return await audioCtx.decodeAudioData(a.buffer);
         };
-        const [happy,chu]=await Promise.all([decode("happy"),decode("chu")]);buffers={happy,chu};
+        const [happy,chu,suki]=await Promise.all([decode("happy"),decode("chu"),decode("suki")]);buffers={happy,chu,suki};
       }
     }catch{ /* The visual rhythm remains playable without audio. */ }
   }
-  function playCue(cue,when){
-    if(!soundOn||!audioCtx||audioCtx.state!=="running"||!buffers[cue.type])return;
+  const audible=()=>audioCtx&&audioCtx.state==="running";
+  function latency(){return Math.min(.25,audioCtx.outputLatency||audioCtx.baseLatency||0)}
+  function stopMusic(fade=.06,at=0){
+    if(!music)return;const {source,gain}=music,t=Math.max(at,audioCtx.currentTime);music=null;
+    try{gain.gain.setValueAtTime(gain.gain.value,t);gain.gain.linearRampToValueAtTime(0,t+fade);source.stop(t+fade+.02)}catch{}
+  }
+  function playSong(song,when,offset,level,loop=false){
+    stopMusic(.06,when);
     const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
-    source.buffer=buffers[cue.type];gain.gain.value=.78;
-    source.playbackRate.value=(cue.type==="happy"?[1.0,1.05,0.92,1.12]:[1.0,1.08,1.03,1.18])[cue.level];
-    source.connect(gain).connect(audioCtx.destination);
-    const start=Math.max(audioCtx.currentTime,when);
+    source.buffer=song.buffer;if(loop){source.loop=true;source.loopStart=song.zero;source.loopEnd=song.zero+TITLE_LOOP}
+    gain.gain.value=level;source.connect(gain).connect(master);source.start(when,song.zero+offset);
+    music={source,gain};
+  }
+  async function titleMusic(delay=0){
+    if(!audioCtx)return;const due=audioCtx.currentTime+delay,song=await loadSong("title");
+    if(!song||state==="running"||state==="paused"||startBusy)return;
+    playSong(song,Math.max(due,audioCtx.currentTime+.03),0,.42,true);
+  }
+  // time is on the chart; the clip starts early by its own attack time so the syllable is on the beat.
+  function voice(name,when,level,rate=1){
+    if(!audible()||!buffers[name])return;
+    const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
+    source.buffer=buffers[name];gain.gain.value=level;source.playbackRate.value=rate;source.connect(gain).connect(master);
     activeSources.add(source);source.onended=()=>{activeSources.delete(source);try{source.disconnect();gain.disconnect()}catch{}};
-    source.start(start);
+    source.start(Math.max(audioCtx.currentTime,when-(name==="suki"?.07:window.VOICE_LEAD[name])/rate));
+  }
+  function playCue(cue){
+    if(ctxZero!==null)voice(cue.type,ctxZero+cue.time,1,data.practice?1:VOICE_RATE[cue.level]);
   }
   // Short non-musical game feedback effects, kept quiet so the cue voice remains clear.
   function fx(type){
-    if(!soundOn||!audioCtx||audioCtx.state!=="running")return;
+    if(!audible())return;
     const t=audioCtx.currentTime, osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
     osc.type=type==="miss"?"sawtooth":"triangle";
     osc.frequency.setValueAtTime(type==="miss"?230:590,t);
     osc.frequency.exponentialRampToValueAtTime(type==="miss"?45:type==="perfect"?1550:980,t+.11);
-    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.06,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.15);
-    osc.connect(gain).connect(audioCtx.destination);osc.start(t);osc.stop(t+.16);
+    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.04,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.15);
+    osc.connect(gain).connect(master);osc.start(t);osc.stop(t+.16);
     activeSources.add(osc);osc.onended=()=>{activeSources.delete(osc);try{osc.disconnect();gain.disconnect()}catch{}};
   }
-  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear()}
-  function setSound(on){soundOn=on;$("soundBtn").setAttribute("aria-pressed",String(on));$("soundBtn").setAttribute("aria-label",on?"音声をオフにする":"音声をオンにする");$("soundBtn").innerHTML=on?"♫ <span>ON</span>":"♪ <span>OFF</span>";if(!on)stopAudio()}
+  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear();stopMusic()}
+  function setSound(on){soundOn=on;$("soundBtn").setAttribute("aria-pressed",String(on));$("soundBtn").setAttribute("aria-label",on?"音声をオフにする":"音声をオンにする");$("soundBtn").innerHTML=on?"♫ <span>ON</span>":"♪ <span>OFF</span>";if(master)master.gain.value=on?.85:0}
   function reset(){
-    data=chart();score=combo=bestCombo=perfect=good=misses=extras=0;offset=0;nextAudio=0;
+    data=mode==="practice"?practiceChart():chart();sukiAt=-Infinity;score=combo=bestCombo=perfect=good=misses=extras=0;offset=0;nextAudio=0;
     lastEffect=null;lastCue={type:"idle",time:-Infinity};lastPress=-Infinity;
     $("judgment").className="judgment";updateStats();updateStage(0);
   }
-  async function start(){
+  async function start(next=mode){
     if(startBusy)return;startBusy=true;
     const wasPaused=state==="paused";
-    stopAudio();
+    openSplash(false);
     await ensureAudio();
-    if(!wasPaused)reset();
+    let song=null;
+    if(audible()){
+      $("hitLabel").innerHTML="よみこみ中…";
+      song=await Promise.race([loadSong(next==="practice"?"practice":"game"),new Promise(r=>setTimeout(()=>r(null),8000))]);
+    }
+    stopAudio();
+    if(!wasPaused){mode=next;state="starting";reset()}
     nextAudio=data.cues.findIndex(c=>c.time>=offset-.001);
     if(nextAudio===-1)nextAudio=data.cues.length;
-    anchor=clock()-offset;state="running";
+    if(audible()){
+      // Everything on screen follows the moment the sound is actually heard.
+      const when=audioCtx.currentTime+.08;ctxZero=when-offset;
+      if(song)playSong(song,when,offset,.36);
+      anchor=clock()+.08+latency()-offset;
+    }else{ctxZero=null;anchor=clock()-offset}
+    state="running";setMode(data.practice?"practice":"play");if(window.innerWidth<=650)window.scrollTo(0,0);$("guide").hidden=!data.practice;
     $("overlay").hidden=true;$("pauseBtn").disabled=false;$("hitBtn").disabled=false;$("hitBtn").classList.remove("ready");$("hitLabel").innerHTML="チュッ！<small>タップ / SPACE</small>";
     $("hitBtn").focus({preventScroll:true});startBusy=false;
+  }
+  function toTitle(){
+    stopAudio();mode="main";state="idle";reset();setMode("idle");
+    $("overlay").hidden=true;$("guide").hidden=true;$("countdown").hidden=true;$("suki").hidden=true;$("pauseBtn").disabled=true;
+    $("callout").textContent="ハッピー…？";$("callout").className="callout idle";
+    $("hitBtn").disabled=false;$("hitBtn").classList.add("ready");$("hitLabel").innerHTML="スタート！<small>タップ / SPACE</small>";
+    meter(-99);titleMusic(.1);
+  }
+  // Browsers only allow sound after a tap, so the page opens with one.
+  async function openSplash(withMusic=true){
+    if(opened)return;opened=true;$("splash").hidden=true;
+    if(!withMusic)return;
+    await ensureAudio();
+    if(audible()&&state==="idle"){voice("happy",audioCtx.currentTime+.06,1);voice("chu",audioCtx.currentTime+.06+120/124,1)}
+    titleMusic(.06);
   }
   function pause(reason=""){
     if(state!=="running")return;
     offset=position();state="paused";stopAudio();pauseReason=reason;
     $("countdown").hidden=true;$("pauseBtn").disabled=true;$("hitBtn").disabled=true;
-    overlay("一時停止",reason||"ゆっくりひと休み。","ゲームを再開","再開すると続きから遊べます","Ⅱ");
+    overlay("一時停止",reason||"ゆっくりひと休み。","再開する","続きから遊べます","Ⅱ",()=>start(),"やめる",toTitle);
   }
   function finish(){
     if(state!=="running")return;
-    offset=position();state="finished";stopAudio();saveHigh();
+    offset=position();state="finished";$("guide").hidden=true;$("suki").hidden=true;titleMusic(1.7);
     $("hitBtn").disabled=true;$("pauseBtn").disabled=true;$("countdown").hidden=true;
-    const success=perfect+good;const accuracy=Math.round(100*success/data.notes.length);
+    const success=perfect+good;
+    if(data.practice){
+      overlay(success>=3?"カンペキ！":"あとちょっと！","4回中 <strong>"+success+"回</strong> 成功！"+(success>=3?"":"<br>「チュッ！」と同時に押すのがコツ"),"本番スタート","",success>=3?"♥":"✦",()=>start("main"),"もう一度れんしゅう",()=>start("practice"));
+      return;
+    }
+    saveHigh();const accuracy=Math.round(100*success/data.notes.length);
     const rank=accuracy>=95&&extras<=2?"S":accuracy>=80?"A":accuracy>=60?"B":"C";
-    overlay("ランク "+rank+"！",'<strong style="font-size:1.35em">SCORE '+score.toLocaleString("ja-JP")+'</strong><br>成功 '+success+' / '+data.notes.length+'　・　最大コンボ '+bestCombo+'<br>PERFECT '+perfect+'　GOOD '+good+'　MISS '+(misses+extras),'もう一度遊ぶ','ベストスコア '+high.toLocaleString("ja-JP"),rank==="S"?"♥":"✦");
+    overlay("ランク "+rank+"！",'<strong style="font-size:1.35em">SCORE '+score.toLocaleString("ja-JP")+'</strong><br>成功 '+success+' / '+data.notes.length+'　・　最大コンボ '+bestCombo+'<br>PERFECT '+perfect+'　GOOD '+good+'　MISS '+(misses+extras),'もう一度遊ぶ','ベストスコア '+high.toLocaleString("ja-JP"),rank==="S"?"♥":"✦",()=>start("main"),"タイトルへ",toTitle);
     $("live").textContent="ゲーム終了。スコア "+score+"、ランク "+rank;
   }
   function showJudgment(result, delta, p, free=false){
-    const label=result==="perfect"?"狂チュッ!!":result==="good"?"GOOD!":"ズコーッ！";
+    const label=result==="perfect"?"狂チュッ!!":result==="good"?"GOOD!":data.practice?"おしい！":"ズコーッ！";
     const noteText=free?"空振り":delta==null?"おくれた！":Math.abs(delta)<.013?"ぴったり":delta<0?"はやい "+Math.round(-delta*1000)+"ms":"おそい "+Math.round(delta*1000)+"ms";
-    const el=$("judgment");el.className="judgment "+result;el.innerHTML=label+"<small>"+(result==="perfect"?"PERFECT ":"")+(p>0?"+":"")+p+" ・ "+noteText+"</small>";
-    void el.offsetWidth;el.classList.add("show");$("live").textContent=label+" "+(p>0?"+":"")+p+"点";
+    const el=$("judgment");el.className="judgment "+result;el.innerHTML=label+"<small>"+(data.practice?noteText:(result==="perfect"?"PERFECT ":"")+(p>0?"+":"")+p+" ・ "+noteText)+"</small>";
+    void el.offsetWidth;el.classList.add("show");$("live").textContent=data.practice?label:label+" "+(p>0?"+":"")+p+"点";
   }
   function resolve(note,result,t,delta=null){
     if(note.status!=="pending")return;
     note.status=result;
     if(result==="perfect"){perfect++;combo++}else if(result==="good"){good++;combo++}else{misses++;combo=0}
     bestCombo=Math.max(bestCombo,combo);
-    const p=points(result,combo);score+=p;
+    const p=data.practice?0:points(result,combo);score+=p;
+    // Popo is only the backing voice: now and then, and quietly.
+    if(result!=="miss"&&note.suki!==null&&combo%4===0){sukiAt=note.suki;if(ctxZero!==null)voice("suki",ctxZero+note.suki,.3)}
     lastEffect={type:result,time:t,variant:delta===null?2:delta<0?0:1};
     showJudgment(result,delta,p);fx(result);updateStats();
   }
   function expire(t){
     for(const n of data.notes){
-      if(n.status!=="pending")continue;
+      if(n.status!=="pending"||n.demo)continue;
       if(n.time+n.window<t)resolve(n,"miss",t);
       else break;
     }
   }
+  function press(ms=95){$("hitBtn").classList.add("pressed");setTimeout(()=>$("hitBtn").classList.remove("pressed"),ms)}
+  // The demo round of the practice presses the button by itself.
+  function autoplay(t){
+    for(const n of data.notes){if(n.time>t)break;if(n.demo&&n.status==="pending"){n.status="perfect";lastEffect={type:"perfect",time:t,variant:0};press(260);
+      const el=$("judgment");el.className="judgment perfect";el.innerHTML="いま！<small>チュッ！で押す</small>";void el.offsetWidth;el.classList.add("show");}}
+  }
   function hit(){
     if(state!=="running")return;
-    const t=position();if(t<2.05||t-lastPress<.065)return;
+    const t=position();if(t<data.introEnd-.05||t-lastPress<.065||data.stages[activeLevel].demo)return;
     lastPress=t;expire(t);
-    $("hitBtn").classList.add("pressed");setTimeout(()=>$("hitBtn").classList.remove("pressed"),95);
+    press();
     const n=nearest(data.notes,t);
     if(n){resolve(n,grade(t-n.time,n.level),t,t-n.time)}
+    else if(data.practice){showJudgment("miss",null,0,true)}
     else {extras++;combo=0;score-=35;lastEffect={type:"miss",time:t,variant:0};showJudgment("miss",null,-35,true);fx("miss");updateStats()}
   }
-  $("startBtn").addEventListener("click",start);
+  $("startBtn").addEventListener("click",()=>primary?primary():start("main"));
+  $("altBtn").addEventListener("click",()=>{if(secondary)return secondary()});
+  $("practiceBtn").addEventListener("click",()=>{if(state==="idle")return start("practice")});
+  $("splash").addEventListener("click",()=>openSplash());
   $("pauseBtn").addEventListener("click",()=>pause());
   $("soundBtn").addEventListener("click",async()=>{
-    setSound(!soundOn);if(soundOn)await ensureAudio();
+    setSound(!soundOn);await ensureAudio();
   });
-  $("hitBtn").addEventListener("pointerdown",e=>{if(e.button===0){e.preventDefault();if(state==="idle")start();else hit()}});
-  $("hitBtn").addEventListener("click",e=>{if(e.detail===0){if(state==="idle")start();else hit()}});
+  $("hitBtn").addEventListener("pointerdown",e=>{if(e.button===0){e.preventDefault();if(state==="idle")return;hit()}});
+  // Starting waits for the click: iOS does not unlock sound on pointerdown.
+  $("hitBtn").addEventListener("click",e=>{if(state==="idle")return start("main");if(e.detail===0)hit()});
   window.addEventListener("keydown",e=>{
     if(e.code==="Space"||e.key===" "){
       if(state==="running"){e.preventDefault();if(!e.repeat)hit();}
-      else if(e.target.tagName!=="BUTTON"&&!e.repeat){e.preventDefault();start()}
+      else if(e.target.tagName!=="BUTTON"&&!e.repeat){e.preventDefault();if(!opened)openSplash();else if(state==="idle")start("main");else if(primary)primary()}
     }else if(e.code==="Escape"&&state==="running"){e.preventDefault();pause()}
   });
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)pause("別の画面を開いたため、一時停止しました。")});
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){pause("別の画面を開いたため、一時停止しました。");if(audioCtx)audioCtx.suspend().catch(()=>{})}
+    else if(audioCtx)audioCtx.resume().catch(()=>{});
+  });
+  // iOS sometimes needs another tap to bring the sound back after a call or an app switch.
+  document.addEventListener("click",()=>{if(audioCtx&&!document.hidden&&audioCtx.state!=="running"&&state!=="running")audioCtx.resume().catch(()=>{})});
   function scheduler(){
     if(state!=="running")return;
     const t=position();
-    while(nextAudio<data.cues.length&&data.cues[nextAudio].time<t+.11){
+    while(nextAudio<data.cues.length&&data.cues[nextAudio].time<t+.4){
       const c=data.cues[nextAudio++];
-      if(c.time>=t-.04&&audioCtx){
-        const latency=Math.min(.09,(audioCtx.baseLatency||0)+(audioCtx.outputLatency||0));
-        playCue(c,audioCtx.currentTime+c.time-t-latency);
-      }
+      if(c.time>=t-.04)playCue(c);
     }
   }
   setInterval(scheduler,24);
@@ -221,7 +308,7 @@
     g.clearRect(0,0,W,H);g.fillStyle=bg;g.fillRect(0,0,W,H);
     // A deliberately off-centre comic explosion; stable colours, no rapid flashing.
     g.save();
-    const centerX=(state==="running"||state==="paused")&&position()>=2.05?492:420,centerY=(state==="running"||state==="paused")&&position()>=2.05?269:220;
+    const centerX=(state==="running"||state==="paused")&&position()>=data.introEnd-.5?492:420,centerY=(state==="running"||state==="paused")&&position()>=data.introEnd-.5?269:220;
     for(let i=0;i<24;i++){
       const a=i*Math.PI/12+.02,b=a+Math.PI/24;
       path(p=>{p.moveTo(centerX,centerY);p.lineTo(centerX+Math.cos(a)*1100,centerY+Math.sin(a)*1100);p.lineTo(centerX+Math.cos(b)*1100,centerY+Math.sin(b)*1100);p.closePath()},i%2?ray1:ray2,null,0);
@@ -462,7 +549,7 @@
   let lastCamera="";
   function paint(t){
     const wall=performance.now()/1000, sway=reduce?0:Math.sin(wall*3.1)*4;
-    const gameplay=(state==="running"||state==="paused")&&t>=2.05;
+    const gameplay=(state==="running"||state==="paused")&&t>=data.introEnd-.5;
     const cam=gameplay?"play":"intro";
     if(lastCamera!==cam){$("stage").setAttribute("data-camera",cam);lastCamera=cam}
     back(wall);
@@ -523,7 +610,7 @@
       if(c.type==="chu"&&data.notes[c.noteId].status!=="pending")continue;
       const key=c.type+":"+c.time;keep.add(key);
       let el=markerMap.get(key);
-      if(!el){el=document.createElement("span");el.className="marker"+(c.type==="happy"?" cue":"");el.textContent=c.type==="happy"?"H":"♥";$("markers").appendChild(el);markerMap.set(key,el)}
+      if(!el){el=document.createElement("span");el.className="marker"+(c.type==="happy"?" cue":"");el.textContent=c.type==="happy"?"ハ":"♥";$("markers").appendChild(el);markerMap.set(key,el)}
       el.style.left=(goal+(c.time-t)*span/lookahead)+"%";
     }
     for(const [k,el] of markerMap){if(!keep.has(k)){el.remove();markerMap.delete(k)}}
@@ -534,7 +621,7 @@
       let stage=0;
       for(let i=1;i<data.stages.length;i++)if(t>=data.stages[i].start)stage=i;
       if(stage!==activeLevel)updateStage(stage);
-      expire(t);scheduler();
+      expire(t);scheduler();if(data.practice)autoplay(t);
       // Cues use the same audio clock as the voice, the moving markers and the input judgment.
       let latest=null;
       for(const c of data.cues){if(c.time>t)break;latest=c}
@@ -544,13 +631,15 @@
       if(cueAge<(lastCue.type==="happy"?.43:.27)){
         call.textContent=lastCue.type==="happy"?"ハッピー！":"チュッ！";
         call.className="callout "+lastCue.type;
-      }else {call.textContent=t<2.05?"準備…":"♡ … ♡";call.className="callout idle"}
+      }else {const st=data.stages[activeLevel];call.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?"つぎは きみの番！":"STAGE "+(activeLevel+1)+"！"):"♡ … ♡";call.className="callout idle"}
       const count=$("countdown");
-      if(t<2.05){count.hidden=false;count.textContent=t<.68?"3":t<1.36?"2":"1"}else count.hidden=true;
+      let beat=-1;for(let i=0;i<4;i++)if(t>=data.count[i])beat=i;
+      if(t<data.introEnd&&beat>=0){count.hidden=false;count.textContent=["3","2","1","GO!"][beat]}else count.hidden=true;
+      $("suki").hidden=!(t>=sukiAt&&t<sukiAt+.5);
       meter(t);
       if(t>=data.duration)finish();
     }
     paint(t);requestAnimationFrame(frame);
   }
-  $("best").textContent=high.toLocaleString("ja-JP");updateStats();updateStage(0);requestAnimationFrame(frame);
+  $("best").textContent=high.toLocaleString("ja-JP");updateStats();updateStage(0);setMode("idle");requestAnimationFrame(frame);
 })();

@@ -1,47 +1,65 @@
-"""Regenerate embedded alien cue voice from a locally installed Flite TTS.
+"""Render the cue voices (src/voice.js).  pip install pyopenjtalk scipy numpy
 
-Requires Linux's libflite and libflite_cmu_us_slt shared libraries, plus NumPy.
-Run from any directory: python tools/render-voice.py
-The game does not depend on these developer tools at runtime.
+ピピ星人「ハッピー！」「チュッ！」 / ポポ星人「すき」
+Voice: HTS Voice "Mei" (c) 2009-2013 Nagoya Institute of Technology, CC BY 3.0, pitch-shifted.
 """
-import base64
-import ctypes as C
-import io
-import json
+import base64, io, json, wave
 from pathlib import Path
-import tempfile
-import wave
-import numpy as np
+import numpy as np, pyopenjtalk
+from scipy.signal import butter, resample, resample_poly, sosfilt
 
-root = Path(__file__).resolve().parents[1]
-flite = C.CDLL("libflite.so.1", mode=C.RTLD_GLOBAL)
-flite.flite_init()
-model = C.CDLL("libflite_cmu_us_slt.so.1", mode=C.RTLD_GLOBAL)
-model.register_cmu_us_slt.argtypes = [C.c_char_p]
-model.register_cmu_us_slt.restype = C.c_void_p
-voice = model.register_cmu_us_slt(None)
-flite.flite_text_to_speech.argtypes = [C.c_char_p, C.c_void_p, C.c_char_p]
-flite.flite_text_to_speech.restype = C.c_float
-samples = {}
-with tempfile.TemporaryDirectory() as tmp:
-    for name, phrase, pitch in [("happy", "Happy!", 1.55), ("chu", "Choo!", 1.6)]:
-        p = Path(tmp) / (name + ".wav")
-        flite.flite_text_to_speech(phrase.encode(), voice, str(p).encode())
-        with wave.open(str(p), "rb") as w:
-            a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-            sr = w.getframerate()
-        env = np.convolve(np.abs(a.astype(float)), np.ones(80)/80, mode="same")
-        idx = np.where(env > max(env)*0.025)[0]
-        a = a[max(0,idx[0]-90):min(len(a),idx[-1]+130)]
-        z = a.astype(float)
-        z[:45] *= np.linspace(0,1,45)
-        z[-85:] *= np.linspace(1,0,85)
-        z = z/max(abs(z))*24000
-        output = io.BytesIO()
-        with wave.open(output,"wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(int(sr*pitch))
-            w.writeframes(z.astype(np.int16).tobytes())
-        samples[name] = base64.b64encode(output.getvalue()).decode()
-(root/"src"/"voice.js").write_text("// Offline, pitch-shifted synthetic cue voices. No remote audio requests.\nwindow.CUE_VOICES = "+json.dumps(samples,separators=(",",":"))+";\n")
+SR = 48000
+ROOT = Path(__file__).resolve().parents[1]
+
+def say(text, speed, half, rate):
+    """rate > 1 also moves the formants up: smaller mouth, more alien."""
+    x, _ = pyopenjtalk.tts(text, speed=speed, half_tone=half)
+    x = resample(x / np.abs(x).max(), int(len(x) / rate))
+    env = np.convolve(np.abs(x), np.ones(400) / 400, "same")
+    idx = np.where(env > .012)[0]
+    x = x[max(0, idx[0] - 150):idx[-1] + 600]
+    x[:100] *= np.linspace(0, 1, 100); x[-500:] *= np.linspace(1, 0, 500)
+    return x / np.abs(x).max()
+
+def mix(*parts):
+    out = np.zeros(max(len(p) for p, _ in parts))
+    for p, g in parts: out[:len(p)] += p * g
+    return out
+
+def polish(x, drive=1.8, air=.5):
+    """Flatten the level and add presence, so it cuts through the song."""
+    env = np.sqrt(np.convolve(x * x, np.ones(1400) / 1400, "same")) + .06
+    x = x / env ** .55
+    x = sosfilt(butter(2, 160, "high", fs=SR, output="sos"), x)
+    x = x + air * sosfilt(butter(1, 2500, "high", fs=SR, output="sos"), x)
+    x = np.tanh(x / np.abs(x).max() * drive)
+    return x / np.abs(x).max()
+
+def smack():
+    """A tiny lip pop placed on the attack of チュッ."""
+    t = np.arange(int(.05 * SR)) / SR
+    return np.sin(2 * np.pi * (900 * t + 16000 * t * t)) * np.exp(-t * 90) * np.minimum(1, t * 900)
+
+def voices():
+    """Settings picked by checking many variants with a speech recogniser."""
+    happy = polish(say("ハッピー！", .75, 4, 1.1), 1.6, .4)
+    chu = polish(say("チュッ！", .6, 3, 1.1), 1.6, .4)
+    chu = mix((chu, 1), (np.concatenate([np.zeros(500), smack()]), .22))
+    return {"happy": happy, "chu": chu / np.abs(chu).max(), "suki": polish(say("すき。", .95, -3, .97), 1.4, .3)}
+
+if __name__ == "__main__":
+    out, lead = {}, {}
+    for name, x in voices().items():
+        env = np.convolve(np.abs(x), np.ones(240) / 240, "same")
+        lead[name] = round(float(np.argmax(env > env.max() * .5) / SR), 3)
+        y = np.clip(resample_poly(x, 2, 3) * .93, -1, 1)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR * 2 // 3)
+            w.writeframes((y * 32767).astype("<i2").tobytes())
+        out[name] = base64.b64encode(buf.getvalue()).decode()
+        print(name, "%.2fs" % (len(x) / SR), "lead", lead[name])
+    (ROOT / "src/voice.js").write_text(
+        '// Voice: HTS Voice "Mei" (c) 2009-2013 Nagoya Institute of Technology, CC BY 3.0, modified. See tools/render-voice.py\n'
+        "// VOICE_LEAD: seconds from the start of the clip to its audible attack.\n"
+        "window.CUE_VOICES = " + json.dumps(out, separators=(",", ":")) + ";\nwindow.VOICE_LEAD = " + json.dumps(lead) + ";\n")
