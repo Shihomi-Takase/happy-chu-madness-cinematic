@@ -8,7 +8,7 @@
   const times=(n,m)=>Array.from({length:n},()=>H(m));
   const songs = {
     happy: {
-      id:"happy", title:"ハッピー☆マッドネス", stars:2, file:"game", practice:"practiceHappy", intro:8,
+      id:"happy", title:"ハッピー☆マッドネス", stars:2, file:"game", practice:"practiceHappy", intro:8, fill:8, outro:8,
       levels:[
         {name:"NORMAL？", bpm:126, window:.23, perfect:.075, good:.145, groups:times(8,"2c")},
         {name:"暴走するくちばし", bpm:148, window:.21, perfect:.070, good:.135, groups:times(8,"2c")},
@@ -17,7 +17,7 @@
       ]
     },
     space: {
-      id:"space", title:"銀河デコチュー特急", stars:5, file:"space", practice:"practiceSpace", intro:16, fill:8,
+      id:"space", title:"銀河デコチュー特急", stars:5, file:"space", practice:"practiceSpace", intro:16, fill:8, outro:8,
       levels:[
         {name:"ほっぺ と おでこ", hint:"「おでこ！」と言ったら 黄色いボタン", bpm:138, window:.15, perfect:.055, good:.105, groups:[
           H("2c 3c"),D("2d 3d"),H("1.5c 2.5c 3c"),D("1.5d 3d"),H("2c 2.5c 3c"),D("1.5d 2.25d 3d"),H("1.5c 2.25c 3c"),D("2d 2.5d 3.25d")]},
@@ -31,6 +31,24 @@
           D(".75n 1.5d 2.25c 3d"),H(".5n 1n 2c 2.5d 3c"),T("1-2.25h 3d"),D("1.5d 2d 2.5d 3.25c"),
           H(".5n 1n 2c 2.75d 3.25c"),T("1-2.5h 3c 3.5d"),H(".5n 1n 1.5n 2c 2.5d 3c 3.5d 4c 4.75d 5.5c 6.25d 7c",8)]}
       ]
+    },
+    // Chill: swung eighths (the off-beat sits at 2/3), wide windows, long slow kisses.
+    chill: {
+      id:"chill", title:"よふかし銀河ラジオ", stars:1, file:"chill", practice:"practiceChill", intro:8, fill:8, outro:8, half:2/3,
+      levels:[
+        {name:"ひとりの月", groups:times(4,"2c")},
+        {name:"ココアふたつ", hint:"「チャージ！」は長押し → チュッ！で そっと離す", groups:[H("2c"),H("2c 3c"),T("1-3h"),H("2c"),H("2c 3c"),T("1-3h"),H("2c 2.6667c"),T("1-3h")]},
+        {name:"ながれ星", groups:[H("2c 3c"),H("1.6667c 3c"),T("1-3h"),H("2c 2.6667c"),H("2c 3c"),T("1-2.6667h"),H("1.6667c 3c"),T("1-3h")]},
+        {name:"よあけのキス", hint:"さいごは なが〜〜いキス", groups:[H("2c 3c"),T("1-3h"),H("1.6667c 3c"),T("1-6h",8)]}
+      ].map(l=>({bpm:88, window:.25, perfect:.085, good:.16, ...l}))
+    },
+    practiceChill: {
+      id:"practiceChill", next:"chill", file:"practice3", practiceMode:true, intro:4, half:2/3, levels:[
+        {name:"①チュッ", demo:true, guide:"みててね。「チュッ！」の声で押すよ", groups:times(1,"2c")},
+        {name:"①チュッ", guide:"きみの番。声と同時に押そう", groups:times(2,"2c")},
+        {name:"②長押し", demo:true, guide:"「チャージ！」は押しっぱなし → 「チュッ！」で離す", groups:[T("1-3h")]},
+        {name:"②長押し", guide:"きみの番。押しっぱなし → そっと離す", groups:[T("1-3h"),T("1-3h")]}
+      ].map(l=>({bpm:88, window:.27, perfect:.09, good:.17, ...l}))
     },
     practiceHappy: {
       id:"practiceHappy", next:"happy", file:"practice", practiceMode:true, intro:4, levels:[
@@ -70,10 +88,10 @@
     list.forEach((level,i)=>{
       const start=i?t:0;
       const gap=song.fill||4;if(i)t+=gap*section("fill",i,gap);
-      stages.push({index:i,start,play:t,name:level.name,demo:!!level.demo,guide:level.guide||level.hint});
+      stages.push({index:i,start,play:t,beat:60/level.bpm,name:level.name,demo:!!level.demo,guide:level.guide||level.hint});
       const beat=section("stage",i,level.groups.reduce((a,x)=>a+x.len,0));
       for(const group of level.groups) {
-        cues.push({time:t,type:group.call,level:i,beat});
+        cues.push({time:t,type:group.call,level:i,beat,half:song.half||.5});
         const moves=parse(group.moves);
         moves.forEach((m,j)=>{
           const note={id:id++,time:t+m.beat*beat,level:i,kind:m.kind,window:level.window,perfect:level.perfect,good:level.good,status:"pending",demo:!!level.demo,nui:null};
@@ -86,8 +104,8 @@
         t+=group.len*beat;
       }
     });
-    t+=4*section("outro",list.length-1,4);
-    return {song,notes,cues,stages,sections,count,introEnd,duration:t,practice:!!song.practiceMode};
+    const outro=t,tail=song.outro||4;t+=tail*section("outro",list.length-1,tail);
+    return {outro,song,notes,cues,stages,sections,count,introEnd,duration:t,practice:!!song.practiceMode};
   }
   const chart=(id="happy")=>build(songs[id]);
   function grade(error,note) {

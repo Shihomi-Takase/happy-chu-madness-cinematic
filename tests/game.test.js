@@ -13,13 +13,13 @@ class Element{
   focus(){}
   get lastElementChild(){return this.children.at(-1)}
 }
-const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live","app","splash","practiceBtn","altBtn","guide","bubble","fixBtn","calibBtn","decoBtn","song-happy","song-space","best-happy","best-space","party","vol-music","vol-voice"];
+const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live","app","splash","practiceBtn","altBtn","guide","bubble","fixBtn","calibBtn","decoBtn","song-happy","song-space","song-chill","best-chill","best-happy","best-space","party","vol-music","vol-voice"];
 const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
 for(let i=0;i<4;i++){const el=new Element();el.appendChild(new Element());els.levels.appendChild(el)}
 // Optional native Canvas rendering for an artwork preview. The regression test also works without native canvas.
 let native;
 try{native=require("@napi-rs/canvas").createCanvas(840,464)}catch{}
-const drawing=native?native.getContext("2d"):new Proxy({}, {get:(o,k)=>o[k]||(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
+const drawing=native?native.getContext("2d"):new Proxy({createLinearGradient:()=>({addColorStop(){}})}, {get:(o,k)=>o[k]||(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
 els.scene.getContext=()=>drawing;
 let time=0,raf, storage={};
 const window={HappyChart:require("../src/chart"),addEventListener(name,fn){this[name]=fn}};
@@ -29,6 +29,7 @@ const context=vm.createContext({
   requestAnimationFrame:f=>raf=f,setInterval(){},setTimeout:()=>{},
   localStorage:{getItem:k=>storage[k],setItem:(k,v)=>storage[k]=v},console,atob
 });
+vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/scenes.js"),"utf8"),context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../src/game.js"),"utf8"),context);
 function frame(t){time=t;raf()}
 function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
@@ -111,6 +112,12 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  for(const n of sc.notes){if(n===h)break;frame(s1+n.time);play(n)}
  frame(s1+h.time);tap();frame(s1+h.time+.3);up();
  assert.ok(els.judgment.innerHTML.includes("離すの早い"));
+ // Chill song: play it all, painting every frame, so each cartoon of the story is drawn once.
+ els.altBtn.listeners.click();els.pauseBtn.listeners.click();els.altBtn.listeners.click();els["song-chill"].listeners.click();
+ await els.hitBtn.listeners.click({detail:1});
+ {const s0=time,cc=chart("chill");let i=0;for(let x=0;x<cc.duration+.05;x+=1/30){while(i<cc.notes.length&&cc.notes[i].time<=x){frame(s0+cc.notes[i].time);const n=cc.notes[i++];n.kind==="e"?up():tap()}frame(s0+x)}
+ assert.equal(els.perfect.textContent,cc.notes.length);assert.ok(Number(storage["happy-chu-chill-best-v1"])>0);for(let k=0;k<30;k++)frame(time+.05)}
+ els.altBtn.listeners.click();els["song-happy"].listeners.click();await els.hitBtn.listeners.click({detail:1});
  // Pause right after a kiss: the rewind goes back before the hit, and drawing must survive it.
  els.altBtn.listeners.click();els.pauseBtn.listeners.click();els.altBtn.listeners.click();els["song-happy"].listeners.click();
  await els.hitBtn.listeners.click({detail:1});const s2=time,hc=chart();

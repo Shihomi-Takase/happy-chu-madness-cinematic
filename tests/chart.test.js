@@ -4,7 +4,7 @@ const {chart,grade,points,nearest}=require("../src/chart.js");
 const c=chart();
 assert.equal(c.notes.length,46);
 assert.equal(c.stages.length,4);
-assert.ok(c.duration>50&&c.duration<65);
+assert.ok(c.duration>60&&c.duration<80);
 for(let i=0;i<c.cues.length;i++){
   const cue=c.cues[i];
   if(i>0)assert.ok(cue.time>c.cues[i-1].time);
@@ -40,4 +40,9 @@ for(const [i,n] of sp.notes.entries()){
   else assert.notEqual(nearest(sp.notes,n.time,n.kind==="d"?"c":"d"),n);
   n.status="perfect";
 }
+// Chill: two or three soft moves per bar, every off-beat on the swung grid.
+const ch=chart("chill");
+assert.ok(ch.duration>85&&ch.duration<105);
+assert.ok(ch.notes.every(n=>"cse".includes(n.kind)));
+for(const n of ch.notes){const b=(n.time-ch.stages[n.level].play)/ch.stages[n.level].beat,f=b-Math.floor(b+1e-6);assert.ok(Math.abs(f)<.01||Math.abs(f-2/3)<.01)}
 console.log("PASS: 46 cues, 4 stages, time ordering, scoring, duplicate protection, early/late windows.");

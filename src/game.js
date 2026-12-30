@@ -5,20 +5,20 @@
   const canvas=$("scene"), g=canvas.getContext("2d");
   const W=840,H=464, INK="#190829", BLUE="#00e6f3", YELLOW="#ffeb00", PINK="#ff2ba7";
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const BEST={happy:"happy-chu-madness-best-v1",space:"happy-chu-space-best-v1"}, CALIB="happy-chu-offset-v1";
+  const BEST={happy:"happy-chu-madness-best-v1",space:"happy-chu-space-best-v1", chill:"happy-chu-chill-best-v1"}, CALIB="happy-chu-offset-v1";
   const FEVER=15, REWIND=1.5;
   let selected="happy", data=chart(selected), state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
   let activeLevel=0, nextAudio=0, offset=0, anchor=0, audioCtx=null, buffers={}, activeSources=new Set(), soundOn=true;
   let lastEffect=null, lastNori=-Infinity, lastCue={type:"idle",time:-Infinity}, lastPress={c:-Infinity,d:-Infinity}, startBusy=false, startNo=0;
   let master=null, musicBus=null, voiceVol=null, musicVol=null, dry=null, wet=null, graph=null, music=null, ctxZero=null, opened=false, primary=null, secondary=null, tertiary=null;
-  let holding=null, bubble=null, deltas=[], crashCount=0, lastIeh=-Infinity, finalMood="normal";
+  let holding=null, bubble=null, deltas=[], crashCount=0, lastIeh=-Infinity, finalMood="normal", endedAt=0;
   const load=k=>{try{return Number(localStorage.getItem(k))||0}catch{return 0}};
   const store=(k,v)=>{try{localStorage.setItem(k,String(v))}catch{}};
   let calib=Math.max(-.3,Math.min(.3,load(CALIB)));   // seconds this player's setup runs late
   const saved=(k,d)=>{const v=localStorageGet(k);return v===null?d:Math.max(0,Math.min(1.6,Number(v)||0))};
   function localStorageGet(k){try{const v=localStorage.getItem(k);return v===undefined?null:v}catch{return null}}
   const volume={music:saved("happy-chu-vol-music-v1",1),voice:saved("happy-chu-vol-voice-v1",.65)};
-  const best={happy:load(BEST.happy),space:load(BEST.space)};
+  const best={happy:load(BEST.happy),space:load(BEST.space),chill:load(BEST.chill)};
   const songKey=()=>data.song.next||data.song.id;
   function saveHigh(){const k=data.song.id,record=score>best[k];if(record){best[k]=score;store(BEST[k],score)}showBest();return record}
   function showBest(){$("best").textContent=best[selected].toLocaleString("ja-JP");for(const k in best)$("best-"+k).textContent=best[k]?"BEST "+best[k].toLocaleString("ja-JP"):"まだ記録なし"}
@@ -51,7 +51,7 @@
   function selectSong(id){
     if(state!=="idle"||startBusy)return;selected=id;reset(id);setMode("idle");showBest();file(data.song.file);
     for(const k in best)$("song-"+k).setAttribute("aria-pressed",String(k===id));
-    $("practiceBtn").innerHTML="はじめてなら <b>れんしゅう</b>（"+(id==="space"?35:20)+"秒）";
+    $("practiceBtn").innerHTML="はじめてなら <b>れんしゅう</b>（"+({space:35,chill:30}[id]||20)+"秒）";
     showCalib();
   }
   function showCalib(){$("calibBtn").hidden=!calib;$("calibBtn").textContent="ズレ補正 "+(calib>0?"+":"")+Math.round(calib*1000)+"ms ・ タップで解除"}
@@ -59,7 +59,7 @@
   // cancels the MP3 encoder delay, which differs between browsers.
   const LEAD=.2, TITLE_LOOP=64*60/124;
   const files={};
-  const file=name=>files[name]||(files[name]=typeof fetch!=="function"?Promise.resolve(null):fetch("assets/music/"+name+".mp3?v=4").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null));
+  const file=name=>files[name]||(files[name]=typeof fetch!=="function"?Promise.resolve(null):fetch("assets/music/"+name+".mp3?v=5").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null));
   file("title");
   const songs={};
   function loadSong(name){
@@ -156,10 +156,10 @@
   }
   function playCue(cue){
     if(ctxZero===null||cue.type==="hold")return;
-    const at=ctxZero+cue.time;
+    const at=ctxZero+cue.time,calm=songKey()==="chill",soft=calm?.72:1,slow=calm?.94:1;   // hushed voices late at night
     if(cue.type==="happy"){   // ハッ on the beat, ピー exactly on the half beat, at any tempo
-      const [end,pi]=window.HAPPY_SPLIT;voice("happy",at,1,1,0,end);voice("happy",at+cue.beat/2,1,1,pi);
-    }else voice(cue.type,at,cue.type==="hai"?.6:1,cue.kind==="d"?1.2:1);
+      const [end,pi]=window.HAPPY_SPLIT;voice("happy",at,soft,slow,0,end);voice("happy",at+cue.beat*cue.half,soft,slow,pi);
+    }else voice(cue.type,at,cue.type==="hai"?.6:soft,cue.kind==="d"?1.2:slow);
   }
   // Feedback right under the finger. Perfect = deep smack + bell, good = plain smack, miss = buzz.
   function fx(type){
@@ -178,7 +178,7 @@
   }
   // ヌイー！: a run of little bells on top of the song (pentatonic, so it fits every chord).
   function jingle(){
-    if(!audible())return;const t=audioCtx.currentTime,up=songKey()==="space"?[1397,1661,1865,2093,2489,2794]:[1568,1760,2093,2349,2637,3136];
+    if(!audible())return;const t=audioCtx.currentTime,up=songKey()==="space"?[1397,1661,1865,2093,2489,2794]:songKey()==="chill"?[1109,1245,1397,1661,1865,2217]:[1568,1760,2093,2349,2637,3136];
     up.forEach((f,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain(),s=t+.05+i*.045;o.type="triangle";o.frequency.value=f;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.12,s+.005);g.gain.exponentialRampToValueAtTime(.0001,s+.25);o.connect(g).connect(voiceVol);o.start(s);o.stop(s+.27);activeSources.add(o);o.onended=()=>activeSources.delete(o)});
   }
   // A clear mistake makes the whole song sound as if it went under water for a moment.
@@ -260,7 +260,7 @@
   }
   function finish(){
     if(state!=="running")return;
-    offset=position();state="finished";holding=null;$("guide").hidden=true;$("bubble").hidden=true;titleMusic(1.7);
+    offset=position();state="finished";endedAt=clock();holding=null;$("guide").hidden=true;$("bubble").hidden=true;titleMusic(1.7);
     $("hitBtn").disabled=$("decoBtn").disabled=true;$("pauseBtn").disabled=true;$("countdown").hidden=true;
     const total=data.notes.filter(n=>!n.demo).length, success=perfect+good, accuracy=Math.round(100*success/total);
     if(data.practice){
@@ -293,7 +293,7 @@
   function celebrate(t){
     joyAt=t;jingle();if(reduce)return;
     const c=$("party"),box=$("stage").getBoundingClientRect?$("stage").getBoundingClientRect():null;if(!box||!c.getContext)return;
-    const x=box.left+box.width*.72,y=box.top+box.height*.5,k=Math.min(1.5,Math.max(.8,box.width/520)),n=songKey()==="space"?20:combo>=FEVER?46:32;
+    const x=box.left+box.width*.72,y=box.top+box.height*.5,k=Math.min(1.5,Math.max(.8,box.width/520)),n=songKey()!=="happy"?20:combo>=FEVER?46:32;
     for(let i=0;i<n;i++){const a=-Math.PI/2+(i/n-.5)*Math.PI*1.9,v=(240+Math.random()*520)*k;party.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-120*k,s:(8+Math.random()*13)*k,r:Math.random()*6,w:(Math.random()-.5)*9,c:JOY[i%JOY.length],k:i%3,b:performance.now()/1000,l:.95+Math.random()*.5})}
     if(party.length>180)party.splice(0,party.length-180);
   }
@@ -353,7 +353,7 @@
     }else{
       const big=note.kind==="e";
       impact(t,result,note.kind==="d"?"d":"c");lastEffect={type:result,time:t+stopLen,at:note.kind==="d"?"d":"c",big};fx(result);
-      const label=result==="perfect"?(big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD";
+      const label=result==="perfect"?(songKey()==="chill"?(big?"とろけ〜〜る":"とろけチュッ"):big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD";
       const how=Math.abs(delta)<.013?"ぴったり":(delta<0?"はやい ":"おそい ")+ms(delta);
       flash(result+(note.kind==="d"?" low":""),label+"<small>"+(data.practice?"":(result==="perfect"?"PERFECT ":"")+"+"+p+" ・ ")+how+"</small>",label);
       if(result==="perfect"){
@@ -383,7 +383,7 @@
       else{if(n.kind==="e"){holding=null;$("hitBtn").classList.remove("pressed")}else dent(n.kind,260);lastEffect={type:"perfect",time:t,at:n.kind==="d"?"d":"c",big:n.kind==="e"};flash(n.kind==="d"?"perfect low":"perfect","いま！<small>"+(n.kind==="e"?"チュッ！で離す":"チュッ！で押す")+"</small>","いま")}
     }
   }
-  function playable(t){return state==="running"&&t>=data.introEnd-.05&&!data.stages[activeLevel].demo&&t>=data.stages[activeLevel].play-.3}
+  function playable(t){return state==="running"&&t>=data.introEnd-.05&&!data.stages[activeLevel].demo&&t>=data.stages[activeLevel].play-.3&&t<data.outro+.2}
   function hit(lane="c"){
     const t=position();if(!playable(t)||t-lastPress[lane]<.065)return;
     const j=t-calib;lastPress[lane]=t;expire(j);dent(lane);
@@ -518,7 +518,8 @@
       ["#4823cf","#9915b9","#23118b","#b8ff00"]
     ];
     const deep=[["#141a6b","#0b0f45","#1d2a99","#00e7f0"],["#3b0f7a","#23074f","#5a1ab8","#b8ff00"],["#04304f","#021c33","#075078","#ff8a00"],["#7a0b55","#430636","#b81487","#00e7f0"]];
-    const [bg,ray1,ray2,ground]=(songKey()==="space"?deep:palettes)[activeLevel%4];
+    const dusk=[["#262a66","#22265e","#2c3074","#8d86c9","#6f66ad"],["#3a3278","#352d70","#433a88","#a08cd0","#7d6ab4"],["#5a3f86","#523a7e","#664a94","#c49ad0","#a0729f"],["#a8688f","#9d6088","#bb7a98","#f3bda0","#d98a9c"]],calm=songKey()==="chill";
+    const [bg,ray1,ray2,ground,soil="#ff38a4"]=(calm?dusk:songKey()==="space"?deep:palettes)[activeLevel%4];
     const spin=fever()&&!reduce?t*.35:0,joy=state==="running"?position()-joyAt:9,rainbow=joy>=0&&joy<.7;
     g.clearRect(0,0,W,H);g.fillStyle=bg;g.fillRect(0,0,W,H);
     // A deliberately off-centre comic explosion; stable colours, no rapid flashing.
@@ -545,12 +546,12 @@
     crazyEye(-4,0,19,23,-4,"pink",.2);g.restore();
     const shift=reduce?0:Math.sin(t*1.4)*4;
     for(const [x,y,r,c] of [[45,162,12,"#00edff"],[194,42,9,"#ffef00"],[626,40,13,"#b8ff00"],[791,176,11,"#ff3aa8"],[44,288,13,"#ffed00"],[758,267,10,"#00e9ff"],[384,52,8,"#ffeff7"],[320,31,7,"#b8ff00"],[459,128,7,"#ffef00"]])star(x,y+shift,r,c,INK,.15,4);
-    for(const [x,y,rot] of [[155,167,-.18],[690,191,.5],[399,319,1.35],[91,331,.25],[785,329,.6]]){
+    if(!calm)for(const [x,y,rot] of [[155,167,-.18],[690,191,.5],[399,319,1.35],[91,331,.25],[785,329,.6]]){
       g.save();g.translate(x,y);g.rotate(rot);
       path(p=>{p.moveTo(-15,-20);p.lineTo(10,-20);p.lineTo(1,-2);p.lineTo(19,-2);p.lineTo(-15,21);p.lineTo(-5,4);p.lineTo(-19,4);p.closePath()},"#ffef00",INK,2.7);g.restore();
     }
     path(p=>{p.moveTo(0,372);p.quadraticCurveTo(160,330,313,360);p.quadraticCurveTo(521,392,840,351);p.lineTo(840,H);p.lineTo(0,H);p.closePath()},ground,INK,4.5);
-    path(p=>{p.moveTo(0,413);p.quadraticCurveTo(255,378,407,408);p.quadraticCurveTo(672,437,840,398);p.lineTo(840,H);p.lineTo(0,H);p.closePath()},"#ff38a4",INK,4);
+    path(p=>{p.moveTo(0,413);p.quadraticCurveTo(255,378,407,408);p.quadraticCurveTo(672,437,840,398);p.lineTo(840,H);p.lineTo(0,H);p.closePath()},soil,INK,4);
     // Graphic polka-dot terrain and sludgy cartoon craters.
     for(const [x,y,r] of [[40,423,18],[138,391,11],[720,415,20],[801,381,11],[408,440,12],[310,419,9]]) {
       ellipse(x,y,r,r*.33,"#6718b9",INK,2);
@@ -589,6 +590,9 @@
       ellipse(-5,-37,31,37,"#fffef2",INK,4,-.2);
       ellipse(54,-24,23,30,"#fffef2",INK,4,.16);
       spiral(-5,-37,21,"#ff24a4",2.2,4);spiral(54,-24,15,"#7243ff",2.2,3.5);
+    }else if(emotion==="sleepy"){
+      ellipse(-5,-37,31,35,"#00c4dd",INK,3,-.2);ellipse(53,-24,23,26,"#00c4dd",INK,3,.2);
+      line(p=>{p.moveTo(-26,-34);p.quadraticCurveTo(-5,-18,16,-34);p.moveTo(37,-22);p.quadraticCurveTo(53,-9,70,-22)},INK,5);
     }else if(emotion==="kiss"){
       ellipse(-5,-37,31,35,"#00eaff",INK,3,-.2);
       ellipse(53,-24,23,26,"#00eaff",INK,3,.2);
@@ -650,6 +654,8 @@
       ellipse(-37,-30,4.5,5,INK,null);ellipse(32,-32,5,5.5,INK,null);
       line(p=>{p.moveTo(-68,-76);p.lineTo(-24,-88);p.moveTo(16,-92);p.lineTo(66,-80)},INK,6);
       for(const [xx,yy] of [[-88,-24],[86,-50],[92,-14]])path(p=>{p.moveTo(xx,yy-12);p.quadraticCurveTo(xx+9,yy+3,xx,yy+6);p.quadraticCurveTo(xx-9,yy+3,xx,yy-12);p.closePath()},"#7ff4ff",INK,2);
+    }else if(emotion==="sleepy"){
+      line(p=>{p.moveTo(-56,-32);p.quadraticCurveTo(-36,-16,-16,-32);p.moveTo(8,-32);p.quadraticCurveTo(30,-14,52,-32)},INK,5)
     }else if(emotion==="kiss"){
       line(p=>{p.moveTo(-55,-26);p.lineTo(-36,-42);p.lineTo(-17,-27);p.moveTo(7,-27);p.lineTo(30,-45);p.lineTo(51,-28)},INK,5)
     }else{
@@ -671,6 +677,8 @@
     }else if(emotion==="yikes"){
       path(p=>{p.moveTo(-40,8);for(const [xx,yy] of [[-26,2],[-13,9],[0,1],[13,9],[26,1],[40,8],[36,30],[24,39],[12,32],[0,41],[-12,32],[-24,39],[-36,30]])p.lineTo(xx,yy);p.closePath()},"#35034e",INK,4.5);
       for(const xx of [-24,-8,8,24]){tooth(xx,7,11,8);tooth(xx,34,11,-7)}
+    }else if(emotion==="sleepy"){
+      ellipse(2,22,9,8,"#35034e",INK,3.5)
     }else if(emotion==="dizzy"){
       ellipse(0,22,21,17,"#3a0643",INK,4,.16);ellipse(4,30,11,7,"#ff3ea9",null);
       tooth(-7,11,12,10,.05)
@@ -808,7 +816,26 @@
       if(place==="ground")for(let i=0;i<7;i++)ellipse(cx+(i-3)*(24+q*110),cy-Math.sin(Math.min(1,q*2.4)*Math.PI)*(40+i%3*22),13-i%3*2,9,"#ff38a4",INK,3);
     }
   }
-  let lastCamera="";
+  const scenes=window.HappyScenes?window.HappyScenes({g,W,H,INK,bird,alien,ellipse,path,line,star,heart,shock,roundRect,reduce}):null;
+  // The cartoons fill the gaps in the chart and always hand the stage back 1.5 beats before the next call.
+  function shot(t){
+    if(!scenes||data.practice||state==="idle"||state==="starting")return null;
+    const id=data.song.id,ending=()=>{const all=perfect+good+misses;return id+(all&&(perfect+good)/all>=.8?"Good":"Bad")};
+    if(state==="finished")return {id:ending(),u:1,s:t-data.outro+clock()-endedAt,edge:1};
+    if(t>=data.outro+.35)return {id:ending(),u:(t-data.outro-.35)/(data.duration-data.outro-.35),s:t-data.outro-.35,edge:Math.min(1,(t-data.outro-.35)/.3)};
+    if(t<data.introEnd){const to=data.introEnd-.5;return t<to?{id:id+0,u:t/to,s:t,edge:Math.min(1,(to-t)/.25)}:null}
+    for(let i=1;i<data.stages.length;i++){const q=data.stages[i],from=q.start+.15,to=q.play-1.5*q.beat;if(t>=from&&t<to)return {id:id+i,u:(t-from)/(to-from),s:t-from,edge:Math.min(1,(t-from)/.25,(to-t)/.25)}}
+    return null;
+  }
+  // Drawn through a round iris, like the end of an old cartoon.
+  function paint(t,wall){
+    const c=shot(t);if(!c||c.edge<1)stagePaint(t,wall);if(!c)return;
+    if(state==="finished"&&lastCamera!=="intro"){$("stage").setAttribute("data-camera","intro");lastCamera="intro"}
+    if(c.edge<1){g.save();g.beginPath();g.arc(W/2,H/2,Math.max(1,c.edge*490),0,Math.PI*2);g.clip()}
+    scenes.draw(c.id,c.u,c.s,wall);
+    if(c.edge<1){g.restore();g.lineWidth=12;g.strokeStyle=INK;g.beginPath();g.arc(W/2,H/2,Math.max(1,c.edge*490),0,Math.PI*2);g.stroke()}
+  }
+  let lastCamera="", openedAt=performance.now()/1000;
   let contact={x:460,y:280};
   // White-hot contact burst drawn over the frozen picture.
   function punch(dt){
@@ -820,7 +847,7 @@
       for(const [c,w] of [[INK,big?17:11],[big?"#fff":"#b8ff00",big?9:5]]){g.strokeStyle=c;g.lineWidth=w*(1-k*.6);g.beginPath();g.moveTo(x+Math.cos(a)*r1,y+Math.sin(a)*r1);g.lineTo(x+Math.cos(a)*r2,y+Math.sin(a)*r2);g.stroke()}}
     g.lineWidth=(big?20:9)*(1-k);g.strokeStyle=big?"#ffeb00":"#b8ff00";g.beginPath();g.arc(x,y,40+k*(big?190:90),0,Math.PI*2);g.stroke();g.restore();
   }
-  function paint(t,wall){
+  function stagePaint(t,wall){
     const sway=reduce?0:Math.sin(wall*3.1)*4, hop=beatBounce(wall)*9;
     const gameplay=closeUp(), cam=gameplay?"play":"intro";
     if(lastCamera!==cam){$("stage").setAttribute("data-camera",cam);lastCamera=cam}
@@ -828,8 +855,13 @@
     if(!gameplay){
       // A face-first opening/ending shot: upper bodies are deliberately cropped.
       const mood=state==="finished"?finalMood:"normal";
-      bird(187,309+sway-hop,1.62,-.035,"idle",mood==="yikes"?"dizzy":mood);
-      alien(654,308-sway*.65-hop,1.61,.018,mood);
+      // Every so often he tries his luck, she ducks, and then she gets him back.
+      const q=state==="idle"&&!reduce?(wall-openedAt)%13:0,bump=(a,b,c,d)=>{const k=Math.max(0,Math.min(1,(q-a)/(b-a),(d-q)/(d-c)));return k*k*(3-2*k)};
+      const lean=bump(5,5.7,6.5,7.1),duck=bump(5.4,5.75,6.6,7.3),pay=bump(8.4,8.8,9.7,10.3);
+      bird(187+lean*250-pay*24,309+sway-hop,1.62,-.035+lean*.22-pay*.12,lean>.3?"chu":"idle",lean>.3?"kiss":q>6.9&&q<8.2||pay>.6?"dizzy":mood==="yikes"?"dizzy":mood);
+      alien(654+duck*96-pay*220,308-sway*.65-hop+duck*150,1.61,.018+duck*.2-pay*.2,pay>.3?"kiss":duck>.4?"yikes":mood);
+      if(pay>.9){burst(330,300,q-8.75,true);return}
+      if(lean>.05||duck>.05||pay>.05)return;
       const y=226+sway;shock(420,y,44+hop,"#ffef00",.2,11);heart(420,y+8,1.05+hop*.03,"#ff24ac",-.12);
       star(375,y-43,11,"#ff69ee",INK,.2,4);star(461,y+43,11,"#00efff",INK,.2,4);
       return;
@@ -922,7 +954,7 @@
       const cueAge=t-lastCue.time,callout=$("callout"),st=data.stages[activeLevel],say=CALL[lastCue.type];
       if(holding){callout.textContent="ん〜〜〜";callout.className="callout chu"}
       else if(say&&cueAge<say[2]){callout.textContent=say[0];callout.className="callout "+say[1]}
-      else{callout.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?(st.demo?"おてほん！":"きみの番！"):"STAGE "+(activeLevel+1)+"！"):"♡ … ♡";callout.className="callout idle"}
+      else{callout.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?(st.demo?"おてほん！":"きみの番！"):"STAGE "+(activeLevel+1)+"！"):t>data.outro+.35&&!data.practice?"おしまい":"♡ … ♡";callout.className="callout idle"}
       $("guide").hidden=!st.guide||!(data.practice||t<st.play);
       const count=$("countdown");
       let beat=-1;for(let i=0;i<4;i++)if(t>=data.count[i])beat=i;

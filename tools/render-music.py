@@ -154,7 +154,7 @@ def melody(s, cues, line, chord_of, key_of):
         else: groups.append((c, []))
     count = {}
     for call, moves in groups:
-        L = call["level"]; i = count.get(L, 0); count[L] = i + 1; key = key_of(L); beat = call["beat"]; t = call["time"]
+        L = call["level"]; i = count.get(L, 0); count[L] = i + 1; key = key_of(L); beat = call["beat"]; t = call["time"]; half = call["half"]
         top = line[L % len(line)][i % len(line[L % len(line)])]; tones = sorted({(m % 12) for m in chord_of(L, i)})
         ladder = [m for m in range(top - 26, top + 1) if m % 12 in tones and m < top] + [top]
         kisses = [m for m in moves if m["kind"] in "cde"]; steps = ladder[-len(kisses):] if i % 2 == 0 or len(kisses) < 3 else [ladder[-2]] + [ladder[-3 + (k % 2)] for k in range(len(kisses) - 2)] + [top]
@@ -162,7 +162,7 @@ def melody(s, cues, line, chord_of, key_of):
         low = [m for m in ladder if m <= top - 7][-2:]
         times = [m["time"] for m in moves] + [t + 99]
         s.sing(t, beat * .38, low[0] + key, .8)
-        if times[0] - t > beat * .55 or call["type"] != "charge": s.sing(t + beat * .5, min(beat * .7, max(.09, times[0] - t - beat * .5 - .02) if times[0] > t + beat * .5 else beat * .3), low[1] + key, .8) if not any(abs(x - t - beat * .5) < .02 for x in times) else None
+        if times[0] - t > beat * .55 or call["type"] != "charge": s.sing(t + beat * half, min(beat * .7, max(.09, times[0] - t - beat * half - .02) if times[0] > t + beat * half else beat * .3), low[1] + key, .8) if not any(abs(x - t - beat * half) < .02 for x in times) else None
         k = 0
         for j, m in enumerate(moves):
             room = times[j + 1] - m["time"]
@@ -182,15 +182,29 @@ def intro(s, sec, key):
     if n > 4:
         for b in range(4): s.kick(t + b * beat, .8); s.chord(t + b * beat, beat * .4, [m + key for m in CH["F" if b < 2 else "G"][1]], .8, 2600)
 
+def skit(s, t, beat, n, key, i):
+    """Four light beats under the little cartoon between stages: pizzicato and tiptoe bass."""
+    tune = [(0, 72), (.5, 76), (1, 79), (1.5, 76), (2, 81), (2.5, 79), (3, 76), (3.5, 74)] if i % 2 else [(0, 79), (.5, 77), (1, 76), (1.5, 72), (2, 74), (2.5, 77), (3, 81), (3.5, 83)]
+    s.put("drum", t, CRASH, .5)
+    for a, m in tune: s.pluck(t + a * beat, m + key, 2.6, .25); s.pluck(t + a * beat, m + key - 12, 1.6, -.25)
+    for b in range(n): s.bass(t + b * beat, beat * .3, 36 + key + (7 if b % 2 else 0), 1.1); s.put("drum", t + (b + .5) * beat, HAT, .5); s.put("drum", t + b * beat, CLAP, .3 if b % 2 else 0)
+
+def afterglow(s, t, beat, notes, key):
+    for k in range(8): s.pluck(t + k * beat / 2, sorted(notes)[k % len(notes)] + 12, 1.5 * (1 - k / 11), .5 * (-1) ** k)
+
 def play(sections, cues, styles, key0=0):
     end = sections[-1]["start"] + sections[-1]["beats"] * 60 / sections[-1]["bpm"]; s = Song(end)
     for sec in sections:
         st = styles[sec["level"]]; beat = 60 / sec["bpm"]; t = sec["start"]
         if sec["kind"] == "intro": intro(s, sec, st["key"])
         elif sec["kind"] == "fill":
-            s.roll(t, beat); s.riser(t, 4 * beat, 1.2); s.put("drum", t, CRASH, .6)
+            n = sec["beats"]
+            if n > 4: skit(s, t, beat, n - 4, st["key"], sec["level"]); t += (n - 4) * beat
+            s.roll(t, beat); s.riser(t, 4 * beat, 1.2); s.put("drum", t, CRASH, .6 if n <= 4 else .25)
             for b in range(4): s.kick(t + b * beat, .8); s.chord(t + b * beat, beat * .6, [m + st["key"] - (4 - b if b < 3 else 0) for m in CH["G"][1]], 1., 3000 + b * 1500)
-        elif sec["kind"] == "outro": ending(s, t, beat, st["key"])
+        elif sec["kind"] == "outro":
+            ending(s, t, beat, st["key"])
+            if sec["beats"] > 4: afterglow(s, t + 4 * beat, beat, [m + st["key"] for m in CH["F"][1] + CH["C"][1]], st["key"])
         else:
             s.put("drum", t, CRASH, .9); n = sec["beats"] // 4
             for i in range(n): bar(s, t + i * 4 * beat, beat, st["prog"][i % len(st["prog"])], None, st["key"], st["energy"], fill=i % 4 == 3 and i < n - 1)
@@ -284,7 +298,7 @@ def space_bar(s, t, beat, i, n, stage, key, trip=False):
         s.zap(t + 3 * beat, 3000, 200, beat, .5)
 
 def space(sections, cues, keys):
-    beat = 60 / sections[0]["bpm"]; end = sections[-1]["start"] + 4 * beat; s = Space(end)
+    beat = 60 / sections[0]["bpm"]; end = sections[-1]["start"] + sections[-1]["beats"] * beat; s = Space(end)
     for sec in sections:
         t = sec["start"]; key = keys[sec["level"]]; n = sec["beats"]; lv = min(3, sec["level"])
         if sec["kind"] == "intro":
@@ -302,6 +316,7 @@ def space(sections, cues, keys):
                 for k in range(16): s.tom(t + k / 4 * beat, 330 - 12 * k, .7 if k % 3 == 0 else .3, .7 * (-1) ** k)
         elif sec["kind"] == "outro":
             for b, d in ((0, .4), (.75, .4), (1.5, 2.6)): s.chord(t + b * beat, d * beat, [m + key for m in CS["Eb" if b < 1 else "Fm"][1]], 1.3, 7000); s.kick(t + b * beat); s.put("drum", t + b * beat, CLAP, .8)
+            if n > 4: s.pad(t + 3.5 * beat, 4.5 * beat, [m + key for m in CS["Ab"][1]], 1., 2200); afterglow(s, t + 4 * beat, beat, [m + key for m in CS["Fm"][1] + CS["Ab"][1]], key)
             s.bass(t + 1.5 * beat, 2.4 * beat, 41 + key, 1.2); s.put("drum", t + 1.5 * beat, CRASH, 1.); s.zap(t + 1.5 * beat, 2400, 40, 2.4 * beat, 1.2)
         else:
             s.put("drum", t, CRASH, 1.)
@@ -323,6 +338,81 @@ def space(sections, cues, keys):
     s.echo(beat)
     return s.master()[:, :int((end + 1.4) * SR)]
 
+# ---- song 3: chill. Swung lo-fi, seventh chords, no pumping, everything soft
+CL = {"FM7": (41, [57, 60, 64, 69]), "Em7": (40, [55, 59, 62, 67]), "Dm7": (38, [53, 57, 60, 65]), "CM7": (36, [55, 59, 64, 67]), "Am7": (45, [55, 60, 64, 67]), "G7": (43, [53, 59, 62, 65])}
+CPROG = [["FM7", "Em7", "Dm7", "CM7"], ["FM7", "Em7", "Am7", "CM7", "FM7", "G7", "Em7", "Am7"], ["Dm7", "G7", "CM7", "Am7", "FM7", "Em7", "Dm7", "G7"], ["FM7", "Em7", "Dm7", "CM7", "CM7"]]
+CLINE = [[76, 74, 72, 76], [76, 79, 76, 79, 81, 77, 79, 79], [77, 74, 79, 76, 81, 79, 77, 74], [81, 79, 77, 83]]
+
+class Chill(Song):
+    def ep(self, t, d, notes, g=1.):
+        """A soft electric piano, strummed by a few milliseconds."""
+        n = int((d + .5) * SR); x = np.arange(n) / SR
+        for k, m in enumerate(notes):
+            f = hz(m); y = np.sin(2 * np.pi * f * x + (.9 * np.exp(-x * 5) + .25) * np.sin(2 * np.pi * f * x)) + .12 * np.sin(2 * np.pi * f * 4 * x) * np.exp(-x * 14)
+            y *= np.minimum(1, x / .006) * np.exp(-x * 1.5) * np.clip((d + .5 - x) / .45, 0, 1); pan = .35 * np.sin(2 * np.pi * 3.1 * x + k)
+            i = int((t + k * .009) * SR)
+            for c, sgn in ((0, -1), (1, 1)):
+                z = (y * (1 + sgn * pan))[:self.n - i]; self.bus["chord"][c, i:i + len(z)] += z * .145 * g
+    def sing(self, t, d, m, g=1., glide=None):
+        """Melody: a breathy whistle over a vibraphone strike."""
+        n = int((d + .28) * SR); x = np.arange(n) / SR; f = np.full(n, hz(m))
+        if glide: f = hz(glide + (m - glide) * np.clip(x / d, 0, 1) ** 1.3)
+        f = f * (1 + .005 * np.sin(2 * np.pi * 4.6 * x) * np.clip((x - .2) * 4, 0, 1)); ph = 2 * np.pi * np.cumsum(f) / SR
+        y = (np.sin(ph) + .22 * np.sin(2 * ph) + .06 * np.sin(3 * ph)) * np.minimum(1, x / .012) * (.6 + .4 * np.exp(-x * 4))
+        y += (.8 * np.sin(ph) + .35 * np.sin(4 * ph)) * np.exp(-x * 7) * np.minimum(1, x / .002)
+        self.put("tune", t, y * np.clip((n / SR - x) / .26, 0, 1), .26 * g)
+    def soft(self, t, kind, g=1.):
+        n = int(.3 * SR); x = np.arange(n) / SR
+        if kind == "kick": y = np.sin(2 * np.pi * (50 * x + 2.2 * (1 - np.exp(-x * 38)))) * np.exp(-x * 11)
+        elif kind == "snare": y = filt(rng.normal(size=n), "bandpass", [500, 4200]) * np.exp(-x * 19) * .5 + np.sin(2 * np.pi * 190 * x) * np.exp(-x * 30) * .4
+        else: y = filt(rng.normal(size=n), "bandpass", [5200, 11000]) * np.exp(-x * (60 if kind == "hat" else 16)) * .45
+        self.put("drum", t, y, g * (1.1 if kind == "kick" else 2.3))
+    def low(self, t, d, m, g=1.):
+        n = int(d * SR); x = np.arange(n) / SR
+        self.put("bass", t, np.tanh(1.3 * (np.sin(2 * np.pi * hz(m) * x) + .35 * np.sin(4 * np.pi * hz(m) * x) * np.exp(-x * 5))) * env(n, .008, .3, .7, .06), .42 * g)
+
+def chill(sections, cues, key=1):
+    beat = 60 / sections[0]["bpm"]; end = sections[-1]["start"] + sections[-1]["beats"] * beat; s = Chill(end); sw = 2 / 3
+    def comp(t, name, g=1.):
+        root, notes = CL[name]; notes = [m + key for m in notes]
+        s.ep(t, 1.6 * beat, notes, g); s.ep(t + (1 + sw) * beat, 1.9 * beat, notes[1:], .7 * g); return root + key
+    def groove(t, name, full, last):
+        root = comp(t, name); s.low(t, 1.4 * beat, root); s.low(t + (1 + sw) * beat, beat * .9, root + 7, .7); s.low(t + (2 + sw) * beat, beat * .9, root + (12 if root < 42 else 0), .75)
+        for b in (0, 1 + sw, 2) if full else (0, 2): s.soft(t + b * beat, "kick", .95 if b in (0, 2) else .55)
+        for b in (1, 3): s.soft(t + b * beat, "snare", .62)
+        for b in range(4): s.soft(t + b * beat, "hat", .32); s.soft(t + (b + sw) * beat, "hat" if b < 3 or not last else "open", .2)
+        if last: s.soft(t + (3 + sw) * beat, "snare", .25)
+    count = {}
+    for sec in sections:
+        t = sec["start"]; n = sec["beats"]; L = min(3, sec["level"])
+        if sec["kind"] == "stage":
+            for i in range(n // 4):
+                p = CPROG[L]; groove(t + i * 4 * beat, p[i % len(p)], L > 0, i % 4 == 3)
+                if L >= 2:
+                    ch = CL[p[i % len(p)]][1]
+                    for k in range(4): s.pluck(t + (i * 4 + k + sw) * beat, ch[(k * 2 + 1) % 4] + key + 24, .35, .6 * (-1) ** k)
+        elif sec["kind"] == "outro":
+            comp(t, "CM7", 1.1); s.low(t, 3.5 * beat, 36 + key); s.soft(t, "kick", .8); s.soft(t, "open", .5)
+            if n > 4: s.ep(t + 4 * beat, 4 * beat, [m + key for m in (48, 55, 59, 64, 67, 74)], .9); s.low(t + 4 * beat, 3.5 * beat, 36 + key, .7)
+            for k, m in enumerate((79, 83, 86, 88, 91, 95)): s.pluck(t + (.5 + k * .5) * beat, m + key, .8 - k * .08, .5 * (-1) ** k)
+        else:  # intro / interlude: radio-quiet, no beat until the last bar
+            for b in range(0, n, 4): comp(t + b * beat, ["FM7", "G7"][b // 4 % 2] if n > 4 else "G7", .9); s.low(t + b * beat, 3 * beat, [41, 43][b // 4 % 2] + key, .6)
+            tune = [(0, 76), (sw, 79), (1, 81), (2, 79), (2 + sw, 76), (3, 72)] if n > 4 else []
+            for a, m in tune: s.sing(t + a * beat, .45 * beat, m + key, .5)
+            if n > 4 and sec["level"] >= 2:
+                for k in range(14): s.pluck(t + (1 + k * .11) * beat, 100 - k * 2 + key, .5 * (1 - k / 18), -.8 + k * .12)   # a shooting star
+            for b in range(n - 4, n): s.soft(t + b * beat, "hat", .4); s.soft(t + (b + sw) * beat, "hat", .2)
+            for b in range(4):
+                if sec["kind"] == "intro": s.pluck(t + (n - 4 + b) * beat, (79 if b < 3 else 91) + key, 1.4)
+            s.soft(t + (n - 1) * beat, "snare", .4); s.soft(t + (n - 1 + sw) * beat, "snare", .3)
+    melody(s, cues, CLINE, lambda L, i: CL[CPROG[L][i % len(CPROG[L])]][1], lambda L: key)
+    for c in cues:
+        if c["type"] == "chu": s.soft(c["time"], "snare", .55); s.pluck(c["time"], 88 + key, .9); s.pluck(c["time"], 95 + key, .5)
+    # vinyl dust: sparse ticks and a breath of noise, far below the music
+    dust = np.zeros(s.n); at = rng.integers(0, s.n, int(s.n / SR * 7)); dust[at] = rng.normal(size=len(at)); hiss = filt(rng.normal(size=s.n), "bandpass", [900, 6000]) * .012
+    for c in (0, 1): s.bus["fx"][c] += filt(dust, "bandpass", [1200, 6000]) * .35 + hiss
+    y = s.master(.74); return np.stack([filt(c, "low", 9500, 1) for c in y])[:, :int((end + 1.4) * SR)]
+
 def save(name, y):
     pre = np.zeros((2, int(round((MARK + LEAD) * SR)))); m = int(MARK * SR); pre[:, m:m + 12] = .95
     y = np.concatenate([pre, y, np.zeros((2, SR // 4))], 1); out = ROOT / "assets/music"; out.mkdir(exist_ok=True, parents=True)
@@ -341,4 +431,6 @@ if __name__ == "__main__":
     save("practice", play(*args("practiceHappy"), [dict(prog=["F", "G"], line=[77, 79], key=0, energy=1), dict(prog=["F", "G", "C", "C"], line=[77, 83, 79, 84], key=0, energy=1)]))
     save("space", space(*args("space"), [0, 0, 0, 2]))
     save("practice2", space(*args("practiceSpace"), [0] * 6))
+    save("chill", chill(*args("chill")))
+    save("practice3", chill(*args("practiceChill")))
     y, L = title(); save("title", y); print("title loop length", L)

@@ -7,10 +7,11 @@
   <meta name="description" content="ハッピーの掛け声を聞いて、チュッ！のタイミングでタップする宇宙のリズムゲーム。">
   <title>ハッピー☆チュッ！ MADNESS! | 宇宙のリズムゲーム</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23ff2ba7'/><path d='M16 25C3 16 8 7 16 13c8-6 13 3 0 12z' fill='%23ffeb00'/></svg>">
-  <link rel="stylesheet" href="src/style.css?v=4">
-  <script src="src/voice.js?v=4" defer></script>
-  <script src="src/chart.js?v=4" defer></script>
-  <script src="src/game.js?v=4" defer></script>
+  <link rel="stylesheet" href="src/style.css?v=5">
+  <script src="src/voice.js?v=5" defer></script>
+  <script src="src/chart.js?v=5" defer></script>
+  <script src="src/scenes.js?v=5" defer></script>
+  <script src="src/game.js?v=5" defer></script>
 </head>
 <body>
 <button id="splash" class="splash" aria-label="タップしてはじめる（音が出ます）">
@@ -63,13 +64,14 @@
         </div>
       </div>
       <div class="timing-wrap">
-        <div class="timing-label"><span class="target-label for-happy">♥ が緑にきたらチュッ！</span><span class="target-label for-space"><b class="k-c">♥</b>ほっぺ <b class="k-d">★</b>おでこ <b class="k-n">✦</b>どっちでも <b class="k-h">━</b>長押し</span></div>
+        <div class="timing-label"><span class="target-label for-happy">♥ が緑にきたらチュッ！</span><span class="target-label for-chill"><b class="k-c">♥</b>で押す <b class="k-h">━</b>長押しして「離」で離す</span><span class="target-label for-space"><b class="k-c">♥</b>ほっぺ <b class="k-d">★</b>おでこ <b class="k-n">✦</b>どっちでも <b class="k-h">━</b>長押し</span></div>
         <div class="timing-meter" id="meter" aria-hidden="true"><div class="meter-grid"></div><div class="hit-zone"></div><div class="hit-line"></div><div id="markers"></div><div class="hit-arrow">▼</div></div>
       </div>
       <div class="controls">
         <div class="songs" role="group" aria-label="曲をえらぶ">
-          <button id="song-happy" class="song" aria-pressed="true"><b>ハッピー☆マッドネス</b><span><i>★★</i>☆☆☆</span><small id="best-happy"></small></button>
-          <button id="song-space" class="song space" aria-pressed="false"><b>銀河デコチュー特急</b><span><i>★★★★★</i></span><small id="best-space"></small></button>
+          <button id="song-chill" class="song chill" aria-pressed="false"><b>よふかし<br>銀河ラジオ</b><span><i>★</i>☆☆☆☆</span><small id="best-chill"></small></button>
+          <button id="song-happy" class="song" aria-pressed="true"><b>ハッピー☆<br>マッドネス</b><span><i>★★</i>☆☆☆</span><small id="best-happy"></small></button>
+          <button id="song-space" class="song space" aria-pressed="false"><b>銀河<br>デコチュー特急</b><span><i>★★★★★</i></span><small id="best-space"></small></button>
         </div>
         <div class="hit-row">
         <button id="hitBtn" class="hit-btn ready"><span class="hit-heart">♥</span><span id="hitLabel">スタート！<small>タップ / SPACE</small></span><span class="hit-spark">✦</span></button>
@@ -90,7 +92,7 @@
         <div class="combo-row"><div><div class="stat-label">COMBO</div><div id="combo" class="combo-number">0<span> HIT</span></div></div><div><div class="stat-label">PERFECT</div><div id="perfect" class="combo-number">0</div></div></div>
       </section>
       <section class="progress-card">
-        <div class="progress-head"><span>狂気レベル</span><span id="progressText">0 / 0</span></div>
+        <div class="progress-head"><span><span class="for-happy">狂気</span><span class="for-space">狂気</span><span class="for-chill">ねむけ</span>レベル</span><span id="progressText">0 / 0</span></div>
         <div class="progress-track"><div id="progressBar"></div></div>
         <div class="levels" id="levels">
           <div class="level active"><b>1</b><span>NORMAL？</span><i>●</i></div>
@@ -105,6 +107,11 @@
           <li><b class="how-chip cyan">ハッピー！</b><span>と聞こえたら<br>かまえる</span></li>
           <li><b class="how-chip pink">チュッ！</b><span>の声と同時に<br><strong>ボタンを押す</strong></span></li>
           <li><b class="how-chip gold">ぴったり♥</b><span>なら、ほっぺに<br>キス成功！</span></li>
+        </ol>
+        <ol class="how-steps for-chill">
+          <li><b class="how-chip cyan">ハッピー</b><span>のんびり<br>かまえる</span></li>
+          <li><b class="how-chip pink">チュッ</b><span>の声と同時に<br><strong>そっと押す</strong></span></li>
+          <li><b class="how-chip gold">チャージ</b><span>長押しして<br><strong>チュッで離す</strong></span></li>
         </ol>
         <ol class="how-steps for-space">
           <li><b class="how-chip deco">おでこ！</b><span>チュッ！を<br><strong>黄色で押す</strong></span></li>
