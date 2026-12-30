@@ -349,11 +349,11 @@
     }else if(note.kind==="n"){
       lastNori=t;fx("nori");impact(t,"nori",lane);flash("good nori","ハイ！","ハイ！");
     }else if(note.kind==="s"){
-      holding={end:data.notes[note.id+1],from:t};flash("good nori","ん〜〜〜","チャージ中");fx("nori");impact(t,"nori",lane);
+      holding={end:data.notes[note.id+1],from:t};flash("good nori","ビヨヨヨ…","チャージ中");fx("nori");impact(t,"nori",lane);
     }else{
       const big=note.kind==="e";
       impact(t,result,note.kind==="d"?"d":"c");lastEffect={type:result,time:t+stopLen,at:note.kind==="d"?"d":"c",big};fx(result);
-      const label=result==="perfect"?(songKey()==="chill"?(big?"とろけ〜〜る":"とろけチュッ"):big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD";
+      const label=result==="perfect"?(songKey()==="chill"?(big?"ポヨヨ〜ン":"ポヨチュッ"):big?"チュポーンッ!!":"狂チュッ!!"):"GOOD";
       const how=Math.abs(delta)<.013?"ぴったり":(delta<0?"はやい ":"おそい ")+ms(delta);
       flash(result+(note.kind==="d"?" low":""),label+"<small>"+(data.practice?"":(result==="perfect"?"PERFECT ":"")+"+"+p+" ・ ")+how+"</small>",label);
       if(result==="perfect"){
@@ -877,9 +877,9 @@
     if(nori>=0&&nori<.2){const k=Math.sin(nori/.2*Math.PI);by-=26*k;ay-=14*k;ba-=.06*k;mouth="happy"}
     const event=lastEffect,dt=event?t-event.time:99;let hitAt=null;
     if(holding){
-      // Charging: creep toward the cheek, trembling harder and harder.
+      // Charging: he pulls himself back like a slingshot, rattling and throwing sparks.
       const e=holding.end,k=Math.max(0,Math.min(1,(t-holding.from)/(e.time-holding.from)));
-      mouth="chu";be="kiss";bx+=70+48*k+(reduce?0:Math.sin(wall*70)*4*k);by-=8*k;ae=k>.5?"kiss":"normal";
+      bx-=26+64*k-(reduce?0:Math.sin(wall*70)*5*k);by+=16*k;ba-=.16*k;be=k>.6?"dizzy":"normal";ae=k>.75?"yikes":"normal";
     }else if(event&&dt>=0&&dt<.68){
       const move=reduce?(dt<.15?0.92:0):event.type==="sleep"||event.type==="crash"?Math.max(0,dt<.11?dt/.11:1-(dt-.11)/.57):Math.max(0,1-Math.pow(dt/.5,1.6));
       if(event.type==="crash"){away=true;ae="yikes";aa=reduce?0:Math.sin(dt*42)*.05*(1-dt/.68)}
@@ -905,6 +905,11 @@
       g.restore();
     }
     birdRear(bx,by,bscale,ba,mouth,be);
+    if(holding){
+      const k=Math.max(0,Math.min(1,(t-holding.from)/(holding.end.time-holding.from)));
+      for(let i=0;i<3+Math.floor(k*4);i++){const a=i*1.1+Math.floor(wall*9)*.7,x=bx+Math.cos(a)*(205+i%2*30),y=by-20+Math.sin(a)*170;
+        path(p=>{p.moveTo(x-12,y-18);p.lineTo(x+9,y-18);p.lineTo(x+1,y-2);p.lineTo(x+15,y-2);p.lineTo(x-11,y+19);p.lineTo(x-3,y+4);p.lineTo(x-15,y+4);p.closePath()},i%2?"#fff":"#ffef00",INK,3)}
+    }
     if(nori>=0&&nori<.3)for(let i=0;i<5;i++)star(190+i*58,110-nori*170+(i%2)*26,15-i%2*4,["#ffeb00","#fff","#00efff"][i%3],INK,nori*6+i,4);
     if(hitAt){burst(hitAt.x,hitAt.y,dt+.05,true);if(event.big)for(let i=0;i<8;i++){const an=i*Math.PI/4+dt;heart(hitAt.x+Math.cos(an)*(60+dt*260),hitAt.y+Math.sin(an)*(60+dt*200),1.3*(1-dt),"#ff2ca7",an)}}
     if(!hitAt){
@@ -938,7 +943,7 @@
     }
     for(const [k,el] of markerMap){if(!keep.has(k)){el.remove();markerMap.delete(k)}}
   }
-  const CALL={happy:["ハッピー！","happy",.43],odeko:["おでこ！","deco",.43],charge:["チャージ！","happy",.4],hai:["ハイ！","happy",.16],hold:["ん〜〜〜","chu",.3],chu:["チュッ！","chu",.27]};
+  const CALL={happy:["ハッピー！","happy",.43],odeko:["おでこ！","deco",.43],charge:["チャージ！","happy",.4],hai:["ハイ！","happy",.16],hold:["ビヨヨヨ…","chu",.3],chu:["チュッ！","chu",.27]};
   function frame(){
     requestAnimationFrame(frame);   // first, so one drawing error can never stop the game
     const t=position();
@@ -952,7 +957,7 @@
       for(const c of data.cues){if(c.time>t)break;latest=c}
       if(latest&&latest!==lastCue)lastCue=latest;
       const cueAge=t-lastCue.time,callout=$("callout"),st=data.stages[activeLevel],say=CALL[lastCue.type];
-      if(holding){callout.textContent="ん〜〜〜";callout.className="callout chu"}
+      if(holding){callout.textContent="ビヨヨヨ…";callout.className="callout chu"}
       else if(say&&cueAge<say[2]){callout.textContent=say[0];callout.className="callout "+say[1]}
       else{callout.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?(st.demo?"おてほん！":"きみの番！"):"STAGE "+(activeLevel+1)+"！"):t>data.outro+.35&&!data.practice?"おしまい":"♡ … ♡";callout.className="callout idle"}
       $("guide").hidden=!st.guide||!(data.practice||t<st.play);
