@@ -1,50 +1,67 @@
 (() => {
   "use strict";
   const $=id=>document.getElementById(id);
-  const {chart,practiceChart,grade,points,nearest}=window.HappyChart;
+  const {chart,grade,points,nearest}=window.HappyChart;
   const canvas=$("scene"), g=canvas.getContext("2d");
   const W=840,H=464, INK="#190829", BLUE="#00e6f3", YELLOW="#ffeb00", PINK="#ff2ba7";
   const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let data=chart(), mode="main", state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
+  const BEST={happy:"happy-chu-madness-best-v1",space:"happy-chu-space-best-v1"}, CALIB="happy-chu-offset-v1";
+  const FEVER=15, REWIND=1.5;
+  let selected="happy", data=chart(selected), state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
   let activeLevel=0, nextAudio=0, offset=0, anchor=0, audioCtx=null, buffers={}, activeSources=new Set(), soundOn=true;
-  let master=null, musicBus=null, music=null, ctxZero=null, opened=false, sukiAt=-Infinity, primary=null, secondary=null;
-  let lastEffect=null, lastCue={type:"idle",time:-Infinity}, pauseReason="", high=loadHigh(), lastPress=-Infinity, startBusy=false;
-  function loadHigh(){try{return Number(localStorage.getItem("happy-chu-madness-best-v1"))||0}catch{return 0}}
-  function saveHigh(){if(score>high){high=score;try{localStorage.setItem("happy-chu-madness-best-v1",String(high))}catch{}}$("best").textContent=high.toLocaleString("ja-JP")}
+  let lastEffect=null, lastNori=-Infinity, lastCue={type:"idle",time:-Infinity}, lastPress={c:-Infinity,d:-Infinity}, startBusy=false;
+  let master=null, musicBus=null, duck=null, music=null, ctxZero=null, opened=false, primary=null, secondary=null, tertiary=null;
+  let holding=null, bubble=null, deltas=[], crashCount=0, lastIeh=-Infinity, finalMood="normal";
+  const load=k=>{try{return Number(localStorage.getItem(k))||0}catch{return 0}};
+  const store=(k,v)=>{try{localStorage.setItem(k,String(v))}catch{}};
+  let calib=Math.max(-.3,Math.min(.3,load(CALIB)));   // seconds this player's setup runs late
+  const best={happy:load(BEST.happy),space:load(BEST.space)};
+  const songKey=()=>data.song.next||data.song.id;
+  function saveHigh(){const k=data.song.id,record=score>best[k];if(record){best[k]=score;store(BEST[k],score)}showBest();return record}
+  function showBest(){$("best").textContent=best[selected].toLocaleString("ja-JP");for(const k in best)$("best-"+k).textContent=best[k]?"BEST "+best[k].toLocaleString("ja-JP"):"まだ記録なし"}
   function clock(){return performance.now()/1000}
   function position(){return state==="running"?clock()-anchor:offset}
   function updateStats(){
     $("score").textContent=score.toLocaleString("ja-JP");
     $("combo").innerHTML=combo+"<span> HIT</span>";
     $("perfect").textContent=perfect;
-    const n=perfect+good+misses;
-    const total=data.notes.filter(x=>!x.demo).length;
+    const n=perfect+good+misses,total=data.notes.filter(x=>!x.demo).length;
     $("progressText").textContent=n+" / "+total;
     $("progressBar").style.width=(n/total*100)+"%";
+    $("stage").setAttribute("data-fever",combo>=FEVER?"on":"off");
   }
   function updateStage(index){
-    activeLevel=index;
+    activeLevel=index;const stage=data.stages[index];
     $("levelTag").textContent="STAGE "+String(index+1).padStart(2,"0");
-    $("levelName").textContent=data.stages[index].name;
-    if(data.practice){$("levelTag").textContent="れんしゅう";$("guide").textContent=data.stages[index].demo?"みててね！「チュッ！」の声で押すよ":"きみの番！「チュッ！」の声と同時に押そう";return}
+    $("levelName").textContent=stage.name;$("guide").textContent=stage.guide||"";
+    if(data.practice){$("levelTag").textContent="れんしゅう";return}
     $("stage").setAttribute("data-level",String(index+1));
-    [...$("levels").children].forEach((el,i)=>{el.classList.toggle("active",i===index);el.classList.toggle("done",i<index);el.lastElementChild.textContent=i===index?"●":i<index?"✓":"○"});
+    [...$("levels").children].forEach((el,i)=>{el.classList.toggle("active",i===index);el.classList.toggle("done",i<index);if(el.children[1])el.children[1].textContent=data.stages[i].name;el.lastElementChild.textContent=i===index?"●":i<index?"✓":"○"});
   }
-  function setMode(m){$("app").setAttribute("data-mode",m)}
-  function overlay(title,text,button,small,symbol="✦",main=()=>start("main"),alt=null,altFn=null){
-    primary=main;secondary=altFn;$("altBtn").hidden=!alt;if(alt)$("altBtn").textContent=alt;
+  function setMode(m){$("app").setAttribute("data-mode",m);$("app").setAttribute("data-song",songKey())}
+  function overlay(title,text,button,small,symbol="✦",main=()=>start(),alt=null,altFn=null,third=null,thirdFn=null){
+    primary=main;secondary=altFn;tertiary=thirdFn;
+    $("altBtn").hidden=!alt;if(alt)$("altBtn").textContent=alt;$("fixBtn").hidden=!third;if(third)$("fixBtn").textContent=third;
     $("overlayTitle").textContent=title;$("overlayText").innerHTML=text;$("startBtn").innerHTML=button+' <span>▶</span>';
     $("overlaySmall").textContent=small;$("overlaySymbol").textContent=symbol;$("overlay").hidden=false;
   }
+  function selectSong(id){
+    if(state!=="idle")return;selected=id;reset(id);setMode("idle");showBest();file(data.song.file);
+    for(const k in best)$("song-"+k).setAttribute("aria-pressed",String(k===id));
+    $("practiceBtn").innerHTML="はじめてなら <b>れんしゅう</b>（"+(id==="space"?35:20)+"秒）";
+    showCalib();
+  }
+  function showCalib(){$("calibBtn").hidden=!calib;$("calibBtn").textContent="ズレ補正 "+(calib>0?"+":"")+Math.round(calib*1000)+"ms ・ タップで解除"}
   // ---- Audio. Songs start with a click (see tools/render-music.py): finding it after decoding
   // cancels the MP3 encoder delay, which differs between browsers.
   const LEAD=.2, TITLE_LOOP=64*60/124, VOICE_RATE=[1,1.03,1,1.05];
   const files={};
-  if(typeof fetch==="function")for(const name of ["title","game","practice"])files[name]=fetch("assets/music/"+name+".mp3?v=2").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null);
+  const file=name=>files[name]||(files[name]=typeof fetch!=="function"?Promise.resolve(null):fetch("assets/music/"+name+".mp3?v=3").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null));
+  file("title");
   const songs={};
   function loadSong(name){
     return songs[name]||(songs[name]=(async()=>{
-      const bytes=await files[name];if(!bytes)return null;
+      const bytes=await file(name);if(!bytes){delete files[name];delete songs[name];return null}
       const buffer=await new Promise((ok,no)=>{const p=audioCtx.decodeAudioData(bytes,ok,no);if(p&&p.catch)p.catch(no)});
       const d=buffer.getChannelData(0),n=Math.min(d.length,Math.floor(buffer.sampleRate*.27));let peak=0,at=0;
       for(let i=0;i<n;i++)if(Math.abs(d[i])>peak){peak=Math.abs(d[i]);at=i}
@@ -56,8 +73,9 @@
       const AC=window.AudioContext||window.webkitAudioContext;
       if(!AC)return;
       try{audioCtx=new AC({latencyHint:"interactive"})}catch{return}
-      const limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-8;limiter.ratio.value=8;limiter.attack.value=.003;limiter.release.value=.12;
-      master=audioCtx.createGain();master.gain.value=soundOn?.85:0;master.connect(limiter).connect(audioCtx.destination);
+      const limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-5;limiter.ratio.value=12;limiter.attack.value=.001;limiter.release.value=.12;
+      master=audioCtx.createGain();master.gain.value=soundOn?.85:0;const out=audioCtx.createGain();out.gain.value=.7;master.connect(limiter).connect(out).connect(audioCtx.destination);
+      musicBus=audioCtx.createBiquadFilter();musicBus.type="lowpass";musicBus.frequency.value=20000;duck=audioCtx.createGain();musicBus.connect(duck).connect(master);
     }
     try{
       await Promise.race([audioCtx.resume(),new Promise(r=>setTimeout(r,800))]);
@@ -67,7 +85,7 @@
           for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
           return await audioCtx.decodeAudioData(a.buffer);
         };
-        const [happy,chu,suki]=await Promise.all([decode("happy"),decode("chu"),decode("suki")]);buffers={happy,chu,suki};
+const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decode));buffers=Object.fromEntries(names.map((n,i)=>[n,all[i]]));
       }
     }catch{ /* The visual rhythm remains playable without audio. */ }
   }
@@ -81,7 +99,7 @@
     stopMusic(.06,when);
     const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
     source.buffer=song.buffer;if(loop){source.loop=true;source.loopStart=song.zero;source.loopEnd=song.zero+TITLE_LOOP}
-    gain.gain.value=level;source.connect(gain).connect(master);source.start(when,song.zero+offset);
+    gain.gain.value=level;source.connect(gain).connect(musicBus);source.start(when,song.zero+offset);
     music={source,gain};
   }
   async function titleMusic(delay=0){
@@ -95,57 +113,70 @@
     const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
     source.buffer=buffers[name];gain.gain.value=level;source.playbackRate.value=rate;source.connect(gain).connect(master);
     activeSources.add(source);source.onended=()=>{activeSources.delete(source);try{source.disconnect();gain.disconnect()}catch{}};
-    source.start(Math.max(audioCtx.currentTime,when-(name==="suki"?.07:window.VOICE_LEAD[name])/rate));
+    source.start(Math.max(audioCtx.currentTime,when-window.VOICE_LEAD[name]/rate));
   }
   function playCue(cue){
-    if(ctxZero!==null)voice(cue.type,ctxZero+cue.time,1,data.practice?1:VOICE_RATE[cue.level]);
+    if(ctxZero===null||cue.type==="hold")return;
+    if(["happy","odeko","charge"].includes(cue.type)&&duck){   // the song bows to the call
+      const at=Math.max(audioCtx.currentTime,ctxZero+cue.time-.04);
+      duck.gain.setTargetAtTime(.5,at,.012);duck.gain.setTargetAtTime(1,at+.42,.05);
+    }
+    voice(cue.type,ctxZero+cue.time,cue.type==="hai"?.6:1,cue.kind==="d"?1.2:data.song.id==="happy"?VOICE_RATE[cue.level]:1);
   }
-  // Short non-musical game feedback effects, kept quiet so the cue voice remains clear.
+  // Small feedback blips, quiet so the voices remain clear.
   function fx(type){
     if(!audible())return;
-    const t=audioCtx.currentTime, osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
-    osc.type=type==="miss"?"sawtooth":"triangle";
-    osc.frequency.setValueAtTime(type==="miss"?230:590,t);
-    osc.frequency.exponentialRampToValueAtTime(type==="miss"?45:type==="perfect"?1550:980,t+.11);
-    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.04,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.15);
-    osc.connect(gain).connect(master);osc.start(t);osc.stop(t+.16);
+    const t=audioCtx.currentTime, osc=audioCtx.createOscillator(), gain=audioCtx.createGain(), bad=type==="miss", len=bad?.28:.15;
+    osc.type=bad?"sawtooth":"triangle";
+    osc.frequency.setValueAtTime(bad?300:type==="nori"?1100:590,t);
+    osc.frequency.exponentialRampToValueAtTime(bad?38:type==="perfect"?1550:type==="nori"?1700:980,t+len*.75);
+    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(bad?.13:.04,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+len);
+    osc.connect(gain).connect(master);osc.start(t);osc.stop(t+len+.01);
     activeSources.add(osc);osc.onended=()=>{activeSources.delete(osc);try{osc.disconnect();gain.disconnect()}catch{}};
   }
-  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear();stopMusic()}
+  // A clear mistake makes the whole song sound as if it went under water for a moment.
+  function dunk(){
+    if(!audible()||!musicBus)return;const f=musicBus.frequency,t=audioCtx.currentTime;
+    f.cancelScheduledValues(t);f.setValueAtTime(380,t);f.setValueAtTime(380,t+.16);f.exponentialRampToValueAtTime(20000,t+.42);
+  }
+  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear();stopMusic();if(duck){duck.gain.cancelScheduledValues(0);duck.gain.setTargetAtTime(1,audioCtx.currentTime,.02)}}
   function setSound(on){soundOn=on;$("soundBtn").setAttribute("aria-pressed",String(on));$("soundBtn").setAttribute("aria-label",on?"音声をオフにする":"音声をオンにする");$("soundBtn").innerHTML=on?"♫ <span>ON</span>":"♪ <span>OFF</span>";if(master)master.gain.value=on?.85:0}
-  function reset(){
-    data=mode==="practice"?practiceChart():chart();sukiAt=-Infinity;score=combo=bestCombo=perfect=good=misses=extras=0;offset=0;nextAudio=0;
-    lastEffect=null;lastCue={type:"idle",time:-Infinity};lastPress=-Infinity;
+  function reset(id){
+    data=chart(id);score=combo=bestCombo=perfect=good=misses=extras=0;offset=0;nextAudio=0;holding=null;bubble=null;deltas=[];
+    lastEffect=null;lastNori=-Infinity;lastCue={type:"idle",time:-Infinity};lastPress={c:-Infinity,d:-Infinity};lastIeh=-Infinity;
     $("judgment").className="judgment";updateStats();updateStage(0);
   }
-  async function start(next=mode){
+  const buttonText=()=>songKey()==="space"?"ほっぺ<small>F / ←</small>":"チュッ！<small>タップ / SPACE</small>";
+  async function start(id){
     if(startBusy)return;startBusy=true;
-    const wasPaused=state==="paused";
+    const wasPaused=state==="paused"&&!id;id=id||data.song.id;
     openSplash(false);
     await ensureAudio();
     let song=null;
     if(audible()){
       $("hitLabel").innerHTML="よみこみ中…";
-      song=await Promise.race([loadSong(next==="practice"?"practice":"game"),new Promise(r=>setTimeout(()=>r(null),8000))]);
+      const name=window.HappyChart.songs[id].file;
+      song=await Promise.race([loadSong(name),new Promise(r=>setTimeout(()=>r(null),8000))]);
     }
     stopAudio();
-    if(!wasPaused){mode=next;state="starting";reset()}
+    if(wasPaused)offset=Math.max(0,offset-REWIND);   // a run-up, so nobody restarts into a miss
+    else{state="starting";reset(id)}
     nextAudio=data.cues.findIndex(c=>c.time>=offset-.001);
     if(nextAudio===-1)nextAudio=data.cues.length;
     if(audible()){
       // Everything on screen follows the moment the sound is actually heard.
       const when=audioCtx.currentTime+.08;ctxZero=when-offset;
-      if(song)playSong(song,when,offset,.36);
+      if(song)playSong(song,when,offset,songKey()==="space"?.29:.34);
       anchor=clock()+.08+latency()-offset;
     }else{ctxZero=null;anchor=clock()-offset}
-    state="running";setMode(data.practice?"practice":"play");if(window.innerWidth<=650)window.scrollTo(0,0);$("guide").hidden=!data.practice;
-    $("overlay").hidden=true;$("pauseBtn").disabled=false;$("hitBtn").disabled=false;$("hitBtn").classList.remove("ready");$("hitLabel").innerHTML="チュッ！<small>タップ / SPACE</small>";
+    state="running";setMode(data.practice?"practice":"play");if(window.innerWidth<=650)window.scrollTo(0,0);
+    $("overlay").hidden=true;$("pauseBtn").disabled=false;$("hitBtn").disabled=$("decoBtn").disabled=false;$("hitBtn").classList.remove("ready");$("hitLabel").innerHTML=buttonText();
     $("hitBtn").focus({preventScroll:true});startBusy=false;
   }
   function toTitle(){
-    stopAudio();mode="main";state="idle";reset();setMode("idle");
-    $("overlay").hidden=true;$("guide").hidden=true;$("countdown").hidden=true;$("suki").hidden=true;$("pauseBtn").disabled=true;
-    $("callout").textContent="ハッピー…？";$("callout").className="callout idle";
+    stopAudio();state="idle";selectSong(selected);
+    for(const id of ["overlay","guide","countdown","bubble"])$(id).hidden=true;
+    $("pauseBtn").disabled=true;$("callout").textContent="ハッピー…？";$("callout").className="callout idle";
     $("hitBtn").disabled=false;$("hitBtn").classList.add("ready");$("hitLabel").innerHTML="スタート！<small>タップ / SPACE</small>";
     meter(-99);titleMusic(.1);
   }
@@ -159,40 +190,83 @@
   }
   function pause(reason=""){
     if(state!=="running")return;
-    offset=position();state="paused";stopAudio();pauseReason=reason;
-    $("countdown").hidden=true;$("pauseBtn").disabled=true;$("hitBtn").disabled=true;
-    overlay("一時停止",reason||"ゆっくりひと休み。","再開する","続きから遊べます","Ⅱ",()=>start(),"やめる",toTitle);
+    offset=position();state="paused";stopAudio();
+    if(holding){const e=holding.end;holding=null;if(e.status==="pending"){e.status="good";good++;updateStats()}}
+    $("countdown").hidden=true;$("pauseBtn").disabled=true;$("hitBtn").disabled=$("decoBtn").disabled=true;
+    overlay("一時停止",reason||"ゆっくりひと休み。","再開する","少し前から始まるよ","Ⅱ",()=>start(),"やめる",toTitle);
   }
   function finish(){
     if(state!=="running")return;
-    offset=position();state="finished";$("guide").hidden=true;$("suki").hidden=true;titleMusic(1.7);
-    $("hitBtn").disabled=true;$("pauseBtn").disabled=true;$("countdown").hidden=true;
-    const success=perfect+good;
+    offset=position();state="finished";holding=null;$("guide").hidden=true;$("bubble").hidden=true;titleMusic(1.7);
+    $("hitBtn").disabled=$("decoBtn").disabled=true;$("pauseBtn").disabled=true;$("countdown").hidden=true;
+    const total=data.notes.filter(n=>!n.demo).length, success=perfect+good, accuracy=Math.round(100*success/total);
     if(data.practice){
-      overlay(success>=3?"カンペキ！":"あとちょっと！","4回中 <strong>"+success+"回</strong> 成功！"+(success>=3?"":"<br>「チュッ！」と同時に押すのがコツ"),"本番スタート","",success>=3?"♥":"✦",()=>start("main"),"もう一度れんしゅう",()=>start("practice"));
+      const ok=accuracy>=70,again=data.song.id;finalMood=ok?"kiss":"normal";
+      overlay(ok?"カンペキ！":"あとちょっと！",total+"回中 <strong>"+success+"回</strong> 成功！"+(ok?"":"<br>声と同時に押すのがコツ"),"本番スタート","",ok?"♥":"✦",()=>start(data.song.next),"もう一度れんしゅう",()=>start(again));
       return;
     }
-    saveHigh();const accuracy=Math.round(100*success/data.notes.length);
-    const rank=accuracy>=95&&extras<=2?"S":accuracy>=80?"A":accuracy>=60?"B":"C";
-    overlay("ランク "+rank+"！",'<strong style="font-size:1.35em">SCORE '+score.toLocaleString("ja-JP")+'</strong><br>成功 '+success+' / '+data.notes.length+'　・　最大コンボ '+bestCombo+'<br>PERFECT '+perfect+'　GOOD '+good+'　MISS '+(misses+extras),'もう一度遊ぶ','ベストスコア '+high.toLocaleString("ja-JP"),rank==="S"?"♥":"✦",()=>start("main"),"タイトルへ",toTitle);
+    const record=saveHigh(), rank=accuracy>=95&&extras<=2?"S":accuracy>=80?"A":accuracy>=60?"B":"C";
+    finalMood=rank==="S"||rank==="A"?"kiss":rank==="C"?"yikes":"normal";
+    // If this player is consistently early or late, the setup is usually to blame (Bluetooth etc.).
+    const sorted=[...deltas].sort((a,b)=>a-b),mid=sorted.length>=12?sorted[sorted.length>>1]:0,off=Math.abs(mid)>=.025;
+    const early=deltas.filter(d=>d<-.02).length,late=deltas.filter(d=>d>.02).length;
+    overlay("ランク "+rank+"！",(record?'<em class="record">NEW RECORD!</em><br>':"")+'<strong style="font-size:1.35em">SCORE '+score.toLocaleString("ja-JP")+'</strong><br>成功 '+success+' / '+total+'　・　最大コンボ '+bestCombo+'<br>PERFECT '+perfect+'　GOOD '+good+'　MISS '+(misses+extras)+'<br><span class="tendency">はやめ '+early+'　／　おそめ '+late+'</span>','もう一度遊ぶ','ベストスコア '+best[data.song.id].toLocaleString("ja-JP"),rank==="S"?"♥":"✦",()=>start(data.song.id),"曲をえらぶ",toTitle,
+      off?"いつも"+(mid>0?"おそめ":"はやめ")+" → "+Math.round(Math.abs(mid)*1000)+"ms 補正する":null,()=>{calib=Math.max(-.3,Math.min(.3,calib+mid));store(CALIB,calib);$("fixBtn").textContent="補正しました ✓";tertiary=null});
     $("live").textContent="ゲーム終了。スコア "+score+"、ランク "+rank;
   }
-  function showJudgment(result, delta, p, free=false){
-    const label=result==="perfect"?"狂チュッ!!":result==="good"?"GOOD!":data.practice?"おしい！":"ズコーッ！";
-    const noteText=free?"空振り":delta==null?"おくれた！":Math.abs(delta)<.013?"ぴったり":delta<0?"はやい "+Math.round(-delta*1000)+"ms":"おそい "+Math.round(delta*1000)+"ms";
-    const el=$("judgment");el.className="judgment "+result;el.innerHTML=label+"<small>"+(data.practice?noteText:(result==="perfect"?"PERFECT ":"")+(p>0?"+":"")+p+" ・ "+noteText)+"</small>";
-    void el.offsetWidth;el.classList.add("show");$("live").textContent=data.practice?label:label+" "+(p>0?"+":"")+p+"点";
+  // ---- Judgement
+  const ms=d=>Math.round(Math.abs(d)*1000)+"ms";
+  function flash(cls,html,live){
+    const el=$("judgment");el.className="judgment "+cls;el.innerHTML=html;void el.offsetWidth;el.classList.add("show");$("live").textContent=live;
   }
-  function resolve(note,result,t,delta=null){
+  function tick(result,delta){   // where on the meter this press really was
+    const el=document.createElement("i");el.className="tick "+result;el.style.left=Math.max(1,Math.min(99,GOAL-delta*SPAN/AHEAD))+"%";
+    $("markers").appendChild(el);setTimeout(()=>el.remove(),700);
+  }
+  const popo=(html,cls,at,len)=>{bubble={html,cls,at,len}};
+  const NUI="<ruby>ヌイー！<rt>好き</rt></ruby>";
+  const PLACES={saturn:"土星に激突",sun:"太陽に激突",screen:"画面に激突",ground:"地面にめりこみ",mouth:"口のなかに突入"};
+  function wreck(t,why,delta,note){
+    const early=why==="early"||why==="free",list=why==="wrong"?["mouth","screen"]:early?["saturn","screen","sun"]:["ground","mouth","screen"];
+    const place=list[crashCount++%list.length];
+    lastEffect={type:"crash",time:t,place};
+    const title={early:"はやすぎ！",late:"おそすぎ！",wrong:"そこじゃない！",free:"空振り！",let:"離すの早い！"}[why];
+    const pts=data.practice?"":" "+(why==="free"?-35:-25);
+    flash("miss bad",title+"<small>"+PLACES[place]+pts+(delta!==null&&why!=="wrong"?" ・ "+ms(delta):"")+"</small>",title);
+    if(t-lastIeh>.28){lastIeh=t;if(audible())voice("ieh",audioCtx.currentTime+.05,.95)}
+    popo("イ<i>゛</i>エ<i>゛</i>ッ！","bad",t+.04,.6);fx("miss");dunk();
+    const s=$("stage");s.classList.remove("shake");void s.offsetWidth;s.classList.add("shake");
+    if(typeof navigator!=="undefined"&&navigator.vibrate)navigator.vibrate([40,30,60]);
+  }
+  function resolve(note,result,t,delta=null,why=null){
     if(note.status!=="pending")return;
     note.status=result;
     if(result==="perfect"){perfect++;combo++}else if(result==="good"){good++;combo++}else{misses++;combo=0}
     bestCombo=Math.max(bestCombo,combo);
     const p=data.practice?0:points(result,combo);score+=p;
-    // Popo is only the backing voice: now and then, and quietly.
-    if(result!=="miss"&&note.suki!==null&&combo%4===0){sukiAt=note.suki;if(ctxZero!==null)voice("suki",ctxZero+note.suki,.3)}
-    lastEffect={type:result,time:t,variant:delta===null?2:delta<0?0:1};
-    showJudgment(result,delta,p);fx(result);updateStats();
+    if(delta!==null&&why!=="wrong"&&note.kind!=="e"){deltas.push(delta);tick(result,delta)}
+    if(result==="miss"){
+      if(note.kind==="s"){const e=data.notes[note.id+1];e.status="miss";misses++}   // no hold, no release
+      if(note.kind==="e")holding=null;
+      if(why)wreck(t,why,delta,note);
+      else{lastEffect={type:"sleep",time:t};flash("miss","スルー…<small>"+(note.kind==="e"?"離しそこねた":"おくれた")+(p?" "+p:"")+"</small>","スルー")}
+    }else if(note.kind==="n"){
+      lastNori=t;fx("nori");flash("good nori","ハイ！","ハイ！");
+    }else if(note.kind==="s"){
+      holding={end:data.notes[note.id+1],from:t};flash("good nori","ん〜〜〜","チャージ中");fx("nori");
+    }else{
+      const big=note.kind==="e";
+      lastEffect={type:result,time:t,at:note.kind==="d"?"d":"c",big};fx(result);
+      const label=result==="perfect"?(big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD!";
+      const how=Math.abs(delta)<.013?"ぴったり":(delta<0?"はやい ":"おそい ")+ms(delta);
+      flash(result+(note.kind==="d"?" low":""),label+"<small>"+(data.practice?"":(result==="perfect"?"PERFECT ":"")+"+"+p+" ・ ")+how+"</small>",label);
+      if(result==="perfect"){
+        const at=note.nui===null?t+.05:Math.max(t,note.nui);popo(NUI,"",at,.6);
+        if(note.nui!==null&&ctxZero!==null)voice("nui",Math.max(audioCtx.currentTime,ctxZero+note.nui),.62,note.nuiRate);
+      }
+    }
+    if(combo===FEVER)flash("perfect","FEVER!!<small>"+FEVER+" COMBO</small>","フィーバー");
+    updateStats();
   }
   function expire(t){
     for(const n of data.notes){
@@ -201,39 +275,66 @@
       else break;
     }
   }
-  function press(ms=95){$("hitBtn").classList.add("pressed");setTimeout(()=>$("hitBtn").classList.remove("pressed"),ms)}
-  // The demo round of the practice presses the button by itself.
+  const BTN={c:"hitBtn",d:"decoBtn"};
+  function dent(lane,ms=95){$(BTN[lane]).classList.add("pressed");setTimeout(()=>{if(!(holding&&lane==="c"))$(BTN[lane]).classList.remove("pressed")},ms)}
+  // The demo rounds of the practice press the buttons by themselves.
   function autoplay(t){
-    for(const n of data.notes){if(n.time>t)break;if(n.demo&&n.status==="pending"){n.status="perfect";lastEffect={type:"perfect",time:t,variant:0};press(260);
-      const el=$("judgment");el.className="judgment perfect";el.innerHTML="いま！<small>チュッ！で押す</small>";void el.offsetWidth;el.classList.add("show");}}
+    for(const n of data.notes){
+      if(n.time>t)break;if(!n.demo||n.status!=="pending")continue;
+      n.status="perfect";
+      if(n.kind==="n"){lastNori=t;dent("c",120);flash("good nori","ハイ！","ハイ！")}
+      else if(n.kind==="s"){holding={end:data.notes[n.id+1],from:t};dent("c",1);flash("good nori","押しっぱなし…","")}
+      else{if(n.kind==="e"){holding=null;$("hitBtn").classList.remove("pressed")}else dent(n.kind,260);lastEffect={type:"perfect",time:t,at:n.kind==="d"?"d":"c",big:n.kind==="e"};flash(n.kind==="d"?"perfect low":"perfect","いま！<small>"+(n.kind==="e"?"チュッ！で離す":"チュッ！で押す")+"</small>","いま")}
+    }
   }
-  function hit(){
-    if(state!=="running")return;
-    const t=position();if(t<data.introEnd-.05||t-lastPress<.065||data.stages[activeLevel].demo)return;
-    lastPress=t;expire(t);
-    press();
-    const n=nearest(data.notes,t);
-    if(n){resolve(n,grade(t-n.time,n.level),t,t-n.time)}
-    else if(data.practice){showJudgment("miss",null,0,true)}
-    else {extras++;combo=0;score-=35;lastEffect={type:"miss",time:t,variant:0};showJudgment("miss",null,-35,true);fx("miss");updateStats()}
+  function playable(t){return state==="running"&&t>=data.introEnd-.05&&!data.stages[activeLevel].demo&&t>=data.stages[activeLevel].play-.3}
+  function hit(lane="c"){
+    const t=position();if(!playable(t)||t-lastPress[lane]<.065)return;
+    const j=t-calib;lastPress[lane]=t;expire(j);dent(lane);
+    const n=nearest(data.notes,j,lane);
+    if(n){const d=j-n.time,result=grade(d,n);resolve(n,result,t,d,result==="miss"?(d<0?"early":"late"):null);return}
+    const other=nearest(data.notes,j);
+    if(other){resolve(other,"miss",t,j-other.time,"wrong");return}
+    extras++;combo=0;if(!data.practice)score-=35;wreck(t,"free",null);updateStats();
   }
-  $("startBtn").addEventListener("click",()=>primary?primary():start("main"));
+  function release(lane="c"){
+    if(lane!=="c"||!holding||state!=="running"||data.stages[activeLevel].demo)return;
+    $("hitBtn").classList.remove("pressed");
+    const e=holding.end,t=position(),d=t-calib-e.time;holding=null;
+    if(e.status!=="pending")return;
+    const result=Math.abs(d)<=e.window?grade(d,e):"miss";
+    resolve(e,result,t,d,result==="miss"?(d<0?"let":"late"):null);
+  }
+  $("startBtn").addEventListener("click",()=>primary?primary():start());
   $("altBtn").addEventListener("click",()=>{if(secondary)return secondary()});
-  $("practiceBtn").addEventListener("click",()=>{if(state==="idle")return start("practice")});
+  $("fixBtn").addEventListener("click",()=>{if(tertiary)return tertiary()});
+  $("calibBtn").addEventListener("click",()=>{calib=0;store(CALIB,0);showCalib()});
+  $("practiceBtn").addEventListener("click",()=>{if(state==="idle")return start(window.HappyChart.songs[selected].practice)});
+  for(const k in best)$("song-"+k).addEventListener("click",()=>selectSong(k));
   $("splash").addEventListener("click",()=>openSplash());
   $("pauseBtn").addEventListener("click",()=>pause());
   $("soundBtn").addEventListener("click",async()=>{
     setSound(!soundOn);await ensureAudio();
   });
-  $("hitBtn").addEventListener("pointerdown",e=>{if(e.button===0){e.preventDefault();if(state==="idle")return;hit()}});
+  for(const lane of ["c","d"]){
+    const el=$(BTN[lane]);
+    el.addEventListener("pointerdown",e=>{if(e.button!==0||state==="idle")return;e.preventDefault();if(el.setPointerCapture)try{el.setPointerCapture(e.pointerId)}catch{}hit(lane)});
+    for(const type of ["pointerup","pointercancel"])el.addEventListener(type,()=>release(lane));
+    el.addEventListener("contextmenu",e=>e.preventDefault());
+  }
   // Starting waits for the click: iOS does not unlock sound on pointerdown.
-  $("hitBtn").addEventListener("click",e=>{if(state==="idle")return start("main");if(e.detail===0)hit()});
+  $("hitBtn").addEventListener("click",()=>{if(state==="idle")return start(selected)});
+  const laneOf=e=>songKey()!=="space"?(e.code==="Space"||["KeyF","KeyJ","ArrowLeft","ArrowRight"].includes(e.code)?"c":null):["Space","KeyF","KeyD","ArrowLeft"].includes(e.code)?"c":["KeyJ","KeyK","ArrowRight"].includes(e.code)?"d":null;
   window.addEventListener("keydown",e=>{
-    if(e.code==="Space"||e.key===" "){
-      if(state==="running"){e.preventDefault();if(!e.repeat)hit();}
-      else if(e.target.tagName!=="BUTTON"&&!e.repeat){e.preventDefault();if(!opened)openSplash();else if(state==="idle")start("main");else if(primary)primary()}
-    }else if(e.code==="Escape"&&state==="running"){e.preventDefault();pause()}
+    if(state==="running"){
+      const lane=laneOf(e);
+      if(lane){e.preventDefault();if(!e.repeat)hit(lane)}
+      else if(e.code==="Escape"){e.preventDefault();pause()}
+    }else if(e.code==="Space"&&e.target.tagName!=="BUTTON"&&!e.repeat){
+      e.preventDefault();if(!opened)openSplash();else if(state==="idle")start(selected);else if(primary)primary();
+    }
   });
+  window.addEventListener("keyup",e=>{const lane=laneOf(e);if(state==="running"&&lane){e.preventDefault();release(lane)}});
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden){pause("別の画面を開いたため、一時停止しました。");if(audioCtx)audioCtx.suspend().catch(()=>{})}
     else if(audioCtx)audioCtx.resume().catch(()=>{});
@@ -304,13 +405,15 @@
       ["#d91c9b","#a4149e","#7817cf","#adff00"],
       ["#4823cf","#9915b9","#23118b","#b8ff00"]
     ];
-    const [bg,ray1,ray2,ground]=palettes[activeLevel];
+    const deep=[["#141a6b","#0b0f45","#1d2a99","#00e7f0"],["#3b0f7a","#23074f","#5a1ab8","#b8ff00"],["#04304f","#021c33","#075078","#ff8a00"],["#7a0b55","#430636","#b81487","#00e7f0"]];
+    const [bg,ray1,ray2,ground]=(songKey()==="space"?deep:palettes)[activeLevel%4];
+    const spin=fever()&&!reduce?t*.35:0;
     g.clearRect(0,0,W,H);g.fillStyle=bg;g.fillRect(0,0,W,H);
     // A deliberately off-centre comic explosion; stable colours, no rapid flashing.
     g.save();
-    const centerX=(state==="running"||state==="paused")&&position()>=data.introEnd-.5?492:420,centerY=(state==="running"||state==="paused")&&position()>=data.introEnd-.5?269:220;
+    const centerX=closeUp()?492:420,centerY=closeUp()?269:220;
     for(let i=0;i<24;i++){
-      const a=i*Math.PI/12+.02,b=a+Math.PI/24;
+      const a=i*Math.PI/12+.02+spin,b=a+Math.PI/24;
       path(p=>{p.moveTo(centerX,centerY);p.lineTo(centerX+Math.cos(a)*1100,centerY+Math.sin(a)*1100);p.lineTo(centerX+Math.cos(b)*1100,centerY+Math.sin(b)*1100);p.closePath()},i%2?ray1:ray2,null,0);
     }
     g.globalAlpha=.26;g.fillStyle="#14052d";
@@ -427,6 +530,11 @@
     if(emotion==="dizzy"){
       ellipse(-36,-27,25,31,"#fff",INK,4,-.17);ellipse(30,-28,29,36,"#fff",INK,4,.18);
       spiral(-36,-27,17,"#ff27a8",2.1,3.6);spiral(30,-28,21,"#7f38ff",2.1,4);
+    }else if(emotion==="yikes"){
+      ellipse(-37,-32,28,38,"#fff",INK,4.5,-.1);ellipse(32,-34,33,43,"#fff",INK,4.5,.1);
+      ellipse(-37,-30,4.5,5,INK,null);ellipse(32,-32,5,5.5,INK,null);
+      line(p=>{p.moveTo(-68,-76);p.lineTo(-24,-88);p.moveTo(16,-92);p.lineTo(66,-80)},INK,6);
+      for(const [xx,yy] of [[-88,-24],[86,-50],[92,-14]])path(p=>{p.moveTo(xx,yy-12);p.quadraticCurveTo(xx+9,yy+3,xx,yy+6);p.quadraticCurveTo(xx-9,yy+3,xx,yy-12);p.closePath()},"#7ff4ff",INK,2);
     }else if(emotion==="kiss"){
       line(p=>{p.moveTo(-55,-26);p.lineTo(-36,-42);p.lineTo(-17,-27);p.moveTo(7,-27);p.lineTo(30,-45);p.lineTo(51,-28)},INK,5)
     }else{
@@ -445,6 +553,9 @@
       path(p=>{p.moveTo(-24,4);p.quadraticCurveTo(0,15,26,1);p.quadraticCurveTo(31,40,1,40);p.quadraticCurveTo(-23,37,-24,4);p.closePath()},"#35034e",INK,3.8);
       ellipse(2,30,15,10,"#ff39ab",INK,2);
       tooth(-11,9,12,9);tooth(12,8,12,9);
+    }else if(emotion==="yikes"){
+      path(p=>{p.moveTo(-40,8);for(const [xx,yy] of [[-26,2],[-13,9],[0,1],[13,9],[26,1],[40,8],[36,30],[24,39],[12,32],[0,41],[-12,32],[-24,39],[-36,30]])p.lineTo(xx,yy);p.closePath()},"#35034e",INK,4.5);
+      for(const xx of [-24,-8,8,24]){tooth(xx,7,11,8);tooth(xx,34,11,-7)}
     }else if(emotion==="dizzy"){
       ellipse(0,22,21,17,"#3a0643",INK,4,.16);ellipse(4,30,11,7,"#ff3ea9",null);
       tooth(-7,11,12,10,.05)
@@ -546,48 +657,85 @@
     }
     g.restore();
   }
+  const fever=()=>state==="running"&&combo>=FEVER;
+  const closeUp=()=>(state==="running"||state==="paused")&&position()>=data.introEnd-.5;
+  function beatBounce(t){
+    let bpm=124,from=0;
+    if(state==="running"){t=position();for(const s of data.sections)if(t>=s.start){bpm=s.bpm;from=s.start}}
+    return reduce?0:Math.pow(1-(((t-from)*bpm/60)%1+1)%1,2);
+  }
+  const SPOT={c:[-64,7],d:[-3,-75]};
+  // Pipi launches out of the close-up and ends up somewhere he really should not be.
+  function crash(place,dt,wall){
+    const u=1-Math.pow(1-Math.min(1,dt/.17),2),stuck=dt>=.17,wob=stuck?Math.sin(dt*55)*.12*Math.max(0,1-dt/.6):0;
+    const to={saturn:[180,120,.82,2.5],sun:[640,130,.82,-2.4],ground:[330,430,1.25,Math.PI-.12],screen:[400,250,3.1,.16],mouth:[545,330,1.05,1.3]}[place];
+    const x=130+(to[0]-130)*u,y=300+(to[1]-300)*u-Math.sin(u*Math.PI)*50,s=1.6+(to[2]-1.6)*u,a=to[3]*u+wob;
+    if(place==="mouth"&&stuck){   // swallowed up to the feet
+      ellipse(625,322,96,78+Math.sin(dt*30)*5,"#35034e",INK,8);ellipse(630,362,54,26,"#ff3ead",INK,3);
+      for(const k of [-58,-20,20,58])tooth(625+k,252+Math.abs(k)*.22,28,24);
+      g.save();g.translate(560,330);g.rotate(1.25+wob*2);
+      ellipse(0,0,52,42,"#8f48ff",INK,5);
+      for(const [xx,rr] of [[-22,-.2],[22,.2]]){g.save();g.translate(xx,52+Math.sin(dt*40+xx)*7);g.rotate(rr);roundRect(-7,-28,14,34,6,"#ff8700",INK,4);ellipse(0,10,24,11,"#ff8700",INK,4);g.restore()}
+      g.restore();
+    }else{
+      if(stuck&&place!=="screen"&&place!=="mouth"){const [cx,cy]={saturn:[112,84],sun:[722,88],ground:[330,425]}[place];shock(cx,cy,105+Math.sin(dt*30)*8,"#ffef00",.2,13);shock(cx,cy,66,"#ff39a9",-.2,10)}
+      bird(x,y,s,a,"idle","dizzy");
+    }
+    if(stuck){
+      const [cx,cy]={saturn:[118,90],sun:[715,96],ground:[330,408],screen:[455,250],mouth:[560,300]}[place],q=dt-.17;
+      if(place==="screen"){
+        g.save();g.lineCap="round";
+        for(let i=0;i<11;i++){const an=i*.571+.2,r1=70+(i%3)*30,r2=250+(i%4)*70;
+          line(p=>{p.moveTo(cx+Math.cos(an)*18,cy+Math.sin(an)*18);p.lineTo(cx+Math.cos(an+.12)*r1,cy+Math.sin(an+.12)*r1);p.lineTo(cx+Math.cos(an-.05)*r2,cy+Math.sin(an-.05)*r2)},"#ffffffee",3.5)}
+        for(const rr of [62,128])line(p=>{for(let i=0;i<=11;i++){const an=i*.571+.26,r=rr*(i%2?1:.82);i?p.lineTo(cx+Math.cos(an)*r,cy+Math.sin(an)*r):p.moveTo(cx+Math.cos(an)*r,cy+Math.sin(an)*r)}},"#ffffffcc",2.5);
+        g.restore();
+      }else for(let i=0;i<5;i++){const an=wall*5+i*1.257;star(cx+Math.cos(an)*96,cy+Math.sin(an)*44,15,["#ffeb00","#00efff","#fff"][i%3],INK,an,5)}
+      if(place==="ground")for(let i=0;i<7;i++)ellipse(cx+(i-3)*(24+q*110),cy-Math.sin(Math.min(1,q*2.4)*Math.PI)*(40+i%3*22),13-i%3*2,9,"#ff38a4",INK,3);
+    }
+  }
   let lastCamera="";
   function paint(t){
-    const wall=performance.now()/1000, sway=reduce?0:Math.sin(wall*3.1)*4;
-    const gameplay=(state==="running"||state==="paused")&&t>=data.introEnd-.5;
-    const cam=gameplay?"play":"intro";
+    const wall=performance.now()/1000, sway=reduce?0:Math.sin(wall*3.1)*4, hop=beatBounce(wall)*9;
+    const gameplay=closeUp(), cam=gameplay?"play":"intro";
     if(lastCamera!==cam){$("stage").setAttribute("data-camera",cam);lastCamera=cam}
     back(wall);
     if(!gameplay){
       // A face-first opening/ending shot: upper bodies are deliberately cropped.
-      bird(187,309+sway,1.62,-.035,"idle","normal");
-      alien(654,308-sway*.65,1.61,.018,"normal");
-      const y=226+sway;shock(420,y,44,"#ffef00",.2,11);heart(420,y+8,1.05,"#ff24ac",-.12);
+      const mood=state==="finished"?finalMood:"normal";
+      bird(187,309+sway-hop,1.62,-.035,"idle",mood==="yikes"?"dizzy":mood);
+      alien(654,308-sway*.65-hop,1.61,.018,mood);
+      const y=226+sway;shock(420,y,44+hop,"#ffef00",.2,11);heart(420,y+8,1.05+hop*.03,"#ff24ac",-.12);
       star(375,y-43,11,"#ff69ee",INK,.2,4);star(461,y+43,11,"#00efff",INK,.2,4);
       return;
     }
-    // Over Pipi's shoulder: Popo's cheek is enlarged and placed near the center.
-    let bx=108,by=285+sway*.55,ax=621,ay=267-sway*.40;
-    let ba=-.018,aa=.015,bscale=1.94,ascale=2.04,be="normal",ae="normal",mouth="idle";
-    const cueAge=t-lastCue.time;
-    if(lastCue.type==="happy"&&cueAge<.35){mouth="happy";by-=4;ba=reduce?0:-.035;bscale=1.98}
+    if(fever()&&!reduce)for(let i=0;i<9;i++){const k=(wall*.45+i/9)%1;heart(60+i*92+Math.sin(wall*2+i)*18,H+30-k*(H+70),.7+(i%3)*.25,["#ff2ca7","#00efff","#b7ff00"][i%3],Math.sin(wall*3+i)*.3)}
+    // Over Pipi's shoulder: Popo's face is enlarged and placed near the center.
+    let bx=108,by=285+sway*.55-hop*.7,ax=621,ay=267-sway*.40-hop*.5;
+    let ba=-.018,aa=.015,bscale=1.94,ascale=2.04,be="normal",ae="normal",mouth="idle",away=false;
+    const cueAge=t-lastCue.time, call=["happy","odeko","charge"].includes(lastCue.type);
+    if(call&&cueAge<.35){mouth="happy";by-=4;ba=reduce?0:-.035;bscale=1.98}
     if(lastCue.type==="chu"&&cueAge<.23)mouth="chu";
+    const nori=t-lastNori;
+    if(nori>=0&&nori<.2){const k=Math.sin(nori/.2*Math.PI);by-=26*k;ay-=14*k;ba-=.06*k;mouth="happy"}
     const event=lastEffect,dt=event?t-event.time:99;let impact=null;
-    if(event&&dt>=0&&dt<.68){
+    if(holding){
+      // Charging: creep toward the cheek, trembling harder and harder.
+      const e=holding.end,k=Math.max(0,Math.min(1,(t-holding.from)/(e.time-holding.from)));
+      mouth="chu";be="kiss";bx+=70+48*k+(reduce?0:Math.sin(wall*70)*4*k);by-=8*k;ae=k>.5?"kiss":"normal";
+    }else if(event&&dt>=0&&dt<.68){
       const move=reduce?(dt<.15?0.92:0):Math.max(0,dt<.11?dt/.11:1-(dt-.11)/.57);
-      const success=event.type==="perfect"||event.type==="good";
-      let target;
-      if(success){
-        be="kiss";mouth="chu";ae="kiss";ax+=5*move;aa=.065*move;bscale=1.94*(1+.025*move);ba=.03*move;
-        target=project(ax,ay,ascale,aa,-64,7);
-      }else{
-        be="dizzy";ae=event.variant===2?"normal":"dizzy";
-        if(event.variant===0){aa=.10*move;ba=-.28*move;target=project(ax,ay,ascale,aa,-61,-61)}
-        else if(event.variant===1){aa=-.08*move;ba=.32*move;target=project(ax,ay,ascale,aa,-65,45)}
-        else {ba=.72*move;target={x:400,y:435}}
+      if(event.type==="crash"){away=true;ae="yikes";aa=reduce?0:Math.sin(dt*42)*.05*(1-dt/.68)}
+      else if(event.type==="sleep"){be="dizzy";ba=.72*move;const tip=project(bx,by,bscale,ba,145,-3);bx+=(400-tip.x)*move;by+=(435-tip.y)*move}
+      else{
+        const spot=SPOT[event.at];
+        be="kiss";mouth="chu";ae="kiss";ax+=5*move;aa=.065*move;bscale=1.94*(1+.025*move);ba=(event.at==="d"?-.2:.03)*move;
+        const target=project(ax,ay,ascale,aa,spot[0],spot[1]),tip=project(bx,by,bscale,ba,147,-3);
+        bx+=(target.x-tip.x)*move;by+=(target.y-tip.y)*move;impact=target;
       }
-      // Aim the side-on beak at the actual transformed cheek/head/neck location.
-      const tip=project(bx,by,bscale,ba,success?147:145,-3);
-      bx+=(target.x-tip.x)*move;by+=(target.y-tip.y)*move;
-      impact={x:target.x,y:target.y,success};
     }
     // Popo goes behind Pipi in depth; the cropped shoulder is always in the foreground.
     alien(ax,ay,ascale,aa,ae);
+    if(away){crash(event.place,dt,wall);return}
     if(impact&&!reduce&&dt<.24){
       g.save();g.globalAlpha=.12;
       birdRear(bx-36,by+8,bscale,ba,mouth,be);
@@ -595,51 +743,66 @@
       g.restore();
     }
     birdRear(bx,by,bscale,ba,mouth,be);
-    if(impact&&dt>.065)burst(impact.x,impact.y,dt,impact.success);
+    if(nori>=0&&nori<.3)for(let i=0;i<5;i++)star(190+i*58,110-nori*170+(i%2)*26,15-i%2*4,["#ffeb00","#fff","#00efff"][i%3],INK,nori*6+i,4);
+    if(impact&&dt>.065){burst(impact.x,impact.y,dt,true);if(event.big)for(let i=0;i<8;i++){const an=i*Math.PI/4+dt;heart(impact.x+Math.cos(an)*(60+dt*260),impact.y+Math.sin(an)*(60+dt*200),1.3*(1-dt),"#ff2ca7",an)}}
     if(!impact){
-      const cheek=project(ax,ay,ascale,aa,-64,7);
-      targetMarks(cheek.x,cheek.y,ascale*24,lastCue.type==="chu"&&cueAge<.19);
+      // Aim at whatever comes next, so the forehead can be seen coming.
+      let next=null;for(const n of data.notes)if(n.status==="pending"&&n.kind!=="n"&&n.time>t-.1){next=n;break}
+      const at=next&&next.kind==="d"&&next.time-t<1.4?"d":"c",p=project(ax,ay,ascale,aa,SPOT[at][0],SPOT[at][1]);
+      targetMarks(p.x,p.y,ascale*(at==="d"?21:24),(lastCue.type==="chu"&&cueAge<.19)||at==="d");
+      if(holding){const k=Math.min(1,(t-holding.from)/(holding.end.time-holding.from));g.save();g.lineWidth=11;g.lineCap="round";g.strokeStyle=INK;g.beginPath();g.arc(p.x,p.y,68,-Math.PI/2,Math.PI*1.5);g.stroke();g.lineWidth=7;g.strokeStyle=k>.97?"#b8ff00":"#ff2ba7";g.beginPath();g.arc(p.x,p.y,68,-Math.PI/2,-Math.PI/2+Math.PI*2*k);g.stroke();g.restore()}
     }
   }
-  const markerMap=new Map();
+  const markerMap=new Map(), GOAL=21, SPAN=74, AHEAD=1.7;
+  const ICON={happy:["ハ","cue"],odeko:["デ","cue deco"],charge:["チ","cue"],c:["♥",""],d:["★","deco"],n:["✦","nori"],s:["♥","hold"],e:["離","hold"]};
   function meter(t){
-    const keep=new Set(),lookahead=1.7,goal=21,span=74;
+    const keep=new Set(),x=time=>GOAL+(time-t)*SPAN/AHEAD;
+    const place=(key,make)=>{keep.add(key);let el=markerMap.get(key);if(!el){el=make();$("markers").appendChild(el);markerMap.set(key,el)}return el};
     for(const c of data.cues){
+      const note=c.noteId===undefined?null:data.notes[c.noteId];
+      if(c.kind==="s"){
+        const end=data.notes[c.noteId+1];
+        if(end.status==="pending"&&c.time<t+AHEAD&&end.time>t-.1){
+          const bar=place("bar"+c.noteId,()=>{const el=document.createElement("span");el.className="hold-bar";return el});
+          const a=Math.max(note.status==="pending"?0:GOAL,x(c.time));bar.style.left=a+"%";bar.style.width=Math.max(0,Math.min(100,x(end.time))-a)+"%";
+        }
+      }
       if(c.time<t-.32)continue;
-      if(c.time>t+lookahead)break;
-      if(c.type==="chu"&&data.notes[c.noteId].status!=="pending")continue;
-      const key=c.type+":"+c.time;keep.add(key);
-      let el=markerMap.get(key);
-      if(!el){el=document.createElement("span");el.className="marker"+(c.type==="happy"?" cue":"");el.textContent=c.type==="happy"?"ハ":"♥";$("markers").appendChild(el);markerMap.set(key,el)}
-      el.style.left=(goal+(c.time-t)*span/lookahead)+"%";
+      if(c.time>t+AHEAD)break;
+      if(note&&note.status!=="pending")continue;
+      const [text,cls]=ICON[note?note.kind:c.type];
+      const el=place(c.type+(c.noteId??"")+":"+c.time,()=>{const m=document.createElement("span");m.className="marker "+cls;m.textContent=text;return m});
+      el.style.left=x(c.time)+"%";
     }
     for(const [k,el] of markerMap){if(!keep.has(k)){el.remove();markerMap.delete(k)}}
   }
+  const CALL={happy:["ハッピー！","happy",.43],odeko:["おでこ！","deco",.43],charge:["チャージ！","happy",.4],hai:["ハイ！","happy",.16],hold:["ん〜〜〜","chu",.3],chu:["チュッ！","chu",.27]};
   function frame(){
     const t=position();
     if(state==="running"){
       let stage=0;
       for(let i=1;i<data.stages.length;i++)if(t>=data.stages[i].start)stage=i;
       if(stage!==activeLevel)updateStage(stage);
-      expire(t);scheduler();if(data.practice)autoplay(t);
+      expire(t-calib);scheduler();if(data.practice)autoplay(t);
       // Cues use the same audio clock as the voice, the moving markers and the input judgment.
       let latest=null;
       for(const c of data.cues){if(c.time>t)break;latest=c}
-      if(latest&&latest.time!==lastCue.time){lastCue=latest}
-      const cueAge=t-lastCue.time;
-      const call=$("callout");
-      if(cueAge<(lastCue.type==="happy"?.43:.27)){
-        call.textContent=lastCue.type==="happy"?"ハッピー！":"チュッ！";
-        call.className="callout "+lastCue.type;
-      }else {const st=data.stages[activeLevel];call.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?"つぎは きみの番！":"STAGE "+(activeLevel+1)+"！"):"♡ … ♡";call.className="callout idle"}
+      if(latest&&latest!==lastCue)lastCue=latest;
+      const cueAge=t-lastCue.time,callout=$("callout"),st=data.stages[activeLevel],say=CALL[lastCue.type];
+      if(holding){callout.textContent="ん〜〜〜";callout.className="callout chu"}
+      else if(say&&cueAge<say[2]){callout.textContent=say[0];callout.className="callout "+say[1]}
+      else{callout.textContent=t<data.introEnd?"準備…":t<st.play?(data.practice?(st.demo?"おてほん！":"きみの番！"):"STAGE "+(activeLevel+1)+"！"):"♡ … ♡";callout.className="callout idle"}
+      $("guide").hidden=!st.guide||!(data.practice||t<st.play);
       const count=$("countdown");
       let beat=-1;for(let i=0;i<4;i++)if(t>=data.count[i])beat=i;
       if(t<data.introEnd&&beat>=0){count.hidden=false;count.textContent=["3","2","1","GO!"][beat]}else count.hidden=true;
-      $("suki").hidden=!(t>=sukiAt&&t<sukiAt+.5);
+      const b=$("bubble"),on=bubble&&t>=bubble.at&&t<bubble.at+bubble.len;
+      if(on&&b.hidden){b.innerHTML=bubble.html;b.className="bubble "+bubble.cls}
+      b.hidden=!on;
       meter(t);
       if(t>=data.duration)finish();
     }
     paint(t);requestAnimationFrame(frame);
   }
-  $("best").textContent=high.toLocaleString("ja-JP");updateStats();updateStage(0);setMode("idle");requestAnimationFrame(frame);
+  updateStats();updateStage(0);selectSong("happy");requestAnimationFrame(frame);
 })();

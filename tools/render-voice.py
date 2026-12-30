@@ -1,6 +1,6 @@
 """Render the cue voices (src/voice.js).  pip install pyopenjtalk scipy numpy
 
-ピピ星人「ハッピー！」「チュッ！」 / ポポ星人「すき」
+ピピ星人「ハッピー！」「チュッ！」「おでこ！」「チャージ！」「ハイ！」 / ポポ星人「ヌイー！」「イ゛エ゛ッ！」
 Voice: HTS Voice "Mei" (c) 2009-2013 Nagoya Institute of Technology, CC BY 3.0, pitch-shifted.
 """
 import base64, io, json, wave
@@ -40,12 +40,32 @@ def smack():
     t = np.arange(int(.05 * SR)) / SR
     return np.sin(2 * np.pi * (900 * t + 16000 * t * t)) * np.exp(-t * 90) * np.minimum(1, t * 900)
 
+def strangle(x):
+    """イ゛エ゛ッ: a sagging pitch plus a rough, gargling throat."""
+    n = len(x); warp = np.cumsum(np.linspace(1, .93, n)); y = np.interp(warp[warp < n], np.arange(n), x)
+    t = np.arange(len(y)) / SR; rough = .5 + .5 * np.tanh(4 * np.sin(2 * np.pi * (45 * t)))
+    return y * (.4 + .6 * rough)
+
+def join(a, b, x=.03):
+    n = int(x * SR); f = np.linspace(0, 1, n)
+    return np.concatenate([a[:-n], a[-n:] * (1 - f) + b[:n] * f, b[n:]])
+
+def nui():
+    """ヌ and イー are spoken separately: said in one go, the ヌ is too short to hear."""
+    a = say("ヌー", .7, 0, 1.)[:int(.25 * SR)]; b = say("イー！", .7, 2, 1.)[int(.02 * SR):int(.27 * SR)].copy()
+    b[-1500:] *= np.linspace(1, 0, 1500)
+    return polish(join(a, b), 1.5, .3)
+
 def voices():
     """Settings picked by checking many variants with a speech recogniser."""
-    happy = polish(say("ハッピー！", .75, 4, 1.1), 1.6, .4)
-    chu = polish(say("チュッ！", .6, 3, 1.1), 1.6, .4)
-    chu = mix((chu, 1), (np.concatenate([np.zeros(500), smack()]), .22))
-    return {"happy": happy, "chu": chu / np.abs(chu).max(), "suki": polish(say("すき。", .95, -3, .97), 1.4, .3)}
+    pipi = lambda text, speed, half=4, rate=1.1: polish(say(text, speed, half, rate), 1.6, .4)
+    chu = mix((pipi("チュッ！", .6, 3), 1), (np.concatenate([np.zeros(500), smack()]), .22))
+    return {
+        "happy": pipi("ハッピー！", .75), "chu": chu / np.abs(chu).max(),
+        "odeko": pipi("おでこ！", .95), "charge": pipi("チャージ！", 1.), "hai": pipi("ハイ！", 1.1),
+        "nui": nui(),
+        "ieh": polish(strangle(say("イエエッ！", .6, -3, .97)), 2.6, .4),
+    }
 
 if __name__ == "__main__":
     out, lead = {}, {}

@@ -14,9 +14,9 @@ for(let i=0;i<c.notes.length;i++){
   const n=c.notes[i];
   assert.equal(n.id,i);
   assert.equal(nearest(c.notes,n.time),n);
-  assert.equal(grade(0,n.level),"perfect");
-  assert.equal(grade(.101,n.level),"good");
-  assert.equal(grade(.16,n.level),"miss");
+  assert.equal(grade(0,n),"perfect");
+  assert.equal(grade(.101,n),"good");
+  assert.equal(grade(.16,n),"miss");
   n.status="perfect";
 }
 assert.equal(nearest(c.notes,c.notes[0].time),null);
@@ -27,4 +27,17 @@ const fresh=chart();
 assert.equal(nearest(fresh.notes,0),null);
 assert.equal(nearest(fresh.notes,fresh.notes[0].time-.1)?.id,0);
 assert.ok(fresh.notes.every(n=>n.status==="pending"));
+// The hard song: two lanes, 合いの手 on any button, holds as press/release pairs.
+const sp=chart("space");
+assert.ok(sp.duration>80&&sp.duration<95);
+for(const k of "cdnse")assert.ok(sp.notes.some(n=>n.kind===k));
+for(const [i,n] of sp.notes.entries()){
+  if(i)assert.ok(n.time-sp.notes[i-1].time>.2);
+  if(n.kind==="s")assert.equal(sp.notes[i+1].kind,"e");
+  if(n.kind==="e"){n.status="perfect";continue}
+  assert.equal(nearest(sp.notes,n.time,n.kind==="d"?"d":"c"),n);
+  if(n.kind==="n")assert.equal(nearest(sp.notes,n.time,"d"),n);
+  else assert.notEqual(nearest(sp.notes,n.time,n.kind==="d"?"c":"d"),n);
+  n.status="perfect";
+}
 console.log("PASS: 46 cues, 4 stages, time ordering, scoring, duplicate protection, early/late windows.");

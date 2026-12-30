@@ -1,68 +1,116 @@
-/* Original rhythm charts, written in beats so every "チュッ！" lands on the music.
+/* Original rhythm charts, written in beats so every move lands on the music.
    tools/render-music.py reads this file to render the matching songs. */
 (function(root) {
-  // chu: beats after "ハッピー！" (which is always beat 0). len: beats until the next call.
-  const bar=(...chu)=>({chu,len:4});
-  const levels = [
-    {name:"NORMAL？", bpm:126, window:.23, groups:Array.from({length:8},()=>bar(2))},
-    {name:"暴走するくちばし", bpm:148, window:.21, groups:Array.from({length:8},()=>bar(2))},
-    {name:"変則宇宙電波", bpm:148, window:.20, groups:[bar(2),bar(1.5),bar(2.5),bar(2),bar(1.5,2.5),bar(2.5),bar(1.5,3),bar(1.5)]},
-    {name:"MADNESS MAX！", bpm:162, window:.18, groups:[bar(2,3),bar(1.5,2.5,3.5),bar(2),bar(1.5,2.5,3.5),bar(2,3),bar(1.5,3),bar(1.5,2.5,3.5),{chu:[2,3,4,5],len:8}]}
-  ];
-  const practiceLevels = [
-    {name:"おてほん", bpm:112, window:.26, demo:true, groups:[bar(2),bar(2)]},
-    {name:"きみの番！", bpm:112, window:.26, groups:[bar(2),bar(2),bar(2),bar(2)]}
-  ];
-  function build(list,introBeats,practice) {
+  // One group = one call ("ハッピー！" etc. on beat 0) and the moves that follow, "len" beats long.
+  // Moves: "2c" cheek kiss on beat 2 / "2d" forehead (デコ) kiss / ".5n" 合いの手, any button / "1-3h" hold from 1, release on 3.
+  const G=(call,moves,len=4)=>({call,moves,len});
+  const H=(m,len)=>G("happy",m,len), D=(m,len)=>G("odeko",m,len), T=(m,len)=>G("charge",m,len);
+  const times=(n,m)=>Array.from({length:n},()=>H(m));
+  const songs = {
+    happy: {
+      id:"happy", title:"ハッピー☆マッドネス", stars:2, file:"game", practice:"practiceHappy", intro:8,
+      levels:[
+        {name:"NORMAL？", bpm:126, window:.23, perfect:.075, good:.145, groups:times(8,"2c")},
+        {name:"暴走するくちばし", bpm:148, window:.21, perfect:.070, good:.135, groups:times(8,"2c")},
+        {name:"変則宇宙電波", bpm:148, window:.20, perfect:.065, good:.125, groups:["2c","1.5c","2.5c","2c","1.5c 2.5c","2.5c","1.5c 3c","1.5c"].map(m=>H(m))},
+        {name:"MADNESS MAX！", bpm:162, window:.18, perfect:.058, good:.110, groups:[..."2c 3c|1.5c 2.5c 3.5c|2c|1.5c 2.5c 3.5c|2c 3c|1.5c 3c|1.5c 2.5c 3.5c".split("|").map(m=>H(m)),H("2c 3c 4c 5c",8)]}
+      ]
+    },
+    space: {
+      id:"space", title:"銀河デコチュー特急", stars:5, file:"space", practice:"practiceSpace", intro:16, fill:8,
+      levels:[
+        {name:"ほっぺ と おでこ", hint:"「おでこ！」と言ったら 黄色いボタン", bpm:138, window:.15, perfect:.055, good:.105, groups:[
+          H("2c 3c"),D("2d 3d"),H("1.5c 2.5c 3c"),D("1.5d 3d"),H("2c 2.5c 3c"),D("1.5d 2.25d 3d"),H("1.5c 2.25c 3c"),D("2d 2.5d 3.25d")]},
+        {name:"合いの手ラッシュ", hint:"NEW！「ハイ！ハイ！」は どっちのボタンでもOK", bpm:138, window:.15, perfect:.055, good:.105, groups:[
+          H(".5n 1n 2c"),H(".5n 1n 2c 3c"),D(".5n 1n 2d 2.75d"),H(".5n 1n 1.5n 2.5c"),D(".75n 1.5n 2.25d 3d"),H(".5n 1n 2c 2.5c 3c"),D(".6667n 1.3333n 2d 2.6667d 3.3333d"),H(".5n 1n 1.5n 2c 2.5c 3.25c")]},
+        {name:"無重力チャージ", hint:"NEW！「チャージ！」は ピンク長押し → チュッ！で離す", bpm:138, window:.15, perfect:.055, good:.105, groups:[
+          T("1-3h"),T("1-2.5h"),H("1.5c 2.25c 3c"),T("1-3h"),D(".5n 1n 2d 3d"),T("1-2.5h 3.25c"),T("1-3.5h"),D("1.5d 2.25d 3d")]},
+        {name:"ビッグバン・キス", hint:"ぜんぶ まざるよ！ メーターの色を見て！", bpm:138, window:.14, perfect:.055, good:.100, groups:[
+          H(".5n 1n 2c 2.5c 3c"),D(".5n 1n 2d 2.5d 3d"),H("1.5c 2.25c 3c"),T("1-2.5h 3.25d"),
+          H(".6667n 1.3333n 2c 2.6667d 3.3333c"),D(".5n 1n 1.5d 2.25d 3d"),T("1-3h"),H(".5n 1n 1.5n 2c 2.5c 3c 3.5c"),
+          D(".75n 1.5d 2.25c 3d"),H(".5n 1n 2c 2.5d 3c"),T("1-2.25h 3d"),D("1.5d 2d 2.5d 3.25c"),
+          H(".5n 1n 2c 2.75d 3.25c"),T("1-2.5h 3c 3.5d"),H(".5n 1n 1.5n 2c 2.5d 3c 3.5d 4c 4.75d 5.5c 6.25d 7c",8)]}
+      ]
+    },
+    practiceHappy: {
+      id:"practiceHappy", next:"happy", file:"practice", practiceMode:true, intro:4, levels:[
+        {name:"おてほん", demo:true, guide:"みててね！「チュッ！」の声で押すよ", groups:times(2,"2c")},
+        {name:"きみの番！", guide:"「チュッ！」の声と同時に押そう", groups:times(4,"2c")}
+      ].map(l=>({bpm:112, window:.26, perfect:.075, good:.145, ...l}))
+    },
+    practiceSpace: {
+      id:"practiceSpace", next:"space", file:"practice2", practiceMode:true, intro:4, levels:[
+        {name:"①おでこ", demo:true, guide:"「おでこ！」のときは 黄色いボタン", groups:[D("2d")]},
+        {name:"①おでこ", guide:"きみの番！ 黄色いボタンで チュッ！", groups:[D("2d"),H("2c"),D("2d")]},
+        {name:"②合いの手", demo:true, guide:"「ハイ！」は どっちのボタンでもOK", groups:[H(".5n 1n 2c")]},
+        {name:"②合いの手", guide:"きみの番！ ハイ！ハイ！ チュッ！", groups:[H(".5n 1n 2c"),D(".5n 1n 2d")]},
+        {name:"③チャージ", demo:true, guide:"ピンクを押しっぱなし → 「チュッ！」で離す", groups:[T("1-3h")]},
+        {name:"③チャージ", guide:"きみの番！ 押しっぱなし → 離す！", groups:[T("1-3h"),T("1-3h")]}
+      ].map(l=>({bpm:116, window:.24, perfect:.075, good:.145, ...l}))
+    }
+  };
+  // kind: c / d = kisses, n = 合いの手, s = start of a hold (press), e = end of it (release)
+  function parse(moves) {
+    const out=[];
+    for(const m of moves.split(" ")) {
+      const kind=m.slice(-1),at=m.slice(0,-1).split("-").map(Number);
+      if(kind==="h")out.push({beat:at[0],kind:"s"},{beat:at[1],kind:"e"});
+      else out.push({beat:at[0],kind});
+    }
+    return out;
+  }
+  function build(song) {
     let t=0,id=0;
-    const notes=[],cues=[],stages=[],sections=[],count=[];
+    const list=song.levels,notes=[],cues=[],stages=[],sections=[],count=[];
     const section=(kind,level,beats)=>{const bpm=list[level].bpm;sections.push({kind,level,start:t,bpm,beats});return 60/bpm};
-    const introBeat=section("intro",0,introBeats);
-    for(let i=0;i<4;i++)count.push(t+(introBeats-4+i)*introBeat);
-    t+=introBeats*introBeat;
+    const introBeat=section("intro",0,song.intro);
+    for(let i=0;i<4;i++)count.push(t+(song.intro-4+i)*introBeat);
+    t+=song.intro*introBeat;
     const introEnd=t;
     list.forEach((level,i)=>{
       const start=i?t:0;
-      if(i){const b=section("fill",i,4);t+=4*b}
-      stages.push({index:i,start,play:t,name:level.name,demo:!!level.demo});
-      const total=level.groups.reduce((a,x)=>a+x.len,0), beat=section("stage",i,total);
+      const gap=song.fill||4;if(i)t+=gap*section("fill",i,gap);
+      stages.push({index:i,start,play:t,name:level.name,demo:!!level.demo,guide:level.guide||level.hint});
+      const beat=section("stage",i,level.groups.reduce((a,x)=>a+x.len,0));
       for(const group of level.groups) {
-        cues.push({time:t,type:"happy",level:i});
-        group.chu.forEach((b,j)=>{
-          const note={id:id++,time:t+b*beat,level:i,window:level.window,status:"pending",demo:!!level.demo,suki:null};
-          // Popo answers "すき" one beat later, only where it cannot cover the next call.
-          if(j===group.chu.length-1&&group.len-b>=2)note.suki=note.time+beat;
-          notes.push(note);cues.push({time:note.time,type:"chu",level:i,noteId:note.id});
+        cues.push({time:t,type:group.call,level:i});
+        const moves=parse(group.moves);
+        moves.forEach((m,j)=>{
+          const note={id:id++,time:t+m.beat*beat,level:i,kind:m.kind,window:level.window,perfect:level.perfect,good:level.good,status:"pending",demo:!!level.demo,nui:null};
+          // Popo's "ヌイー！" answers the last kiss of a call, if there is room before the next call.
+          const room=group.len-m.beat;
+          if(j===moves.length-1&&room>=1){note.nui=note.time+(room>=1.5?Math.min(1,room/2):.25)*beat;note.nuiRate=room>=1.5?1:1.25}
+          notes.push(note);
+          cues.push({time:note.time,type:m.kind==="n"?"hai":m.kind==="s"?"hold":"chu",level:i,noteId:note.id,kind:m.kind});
         });
         t+=group.len*beat;
       }
     });
     t+=4*section("outro",list.length-1,4);
-    return {notes,cues,stages,sections,count,introEnd,duration:t,practice:!!practice};
+    return {song,notes,cues,stages,sections,count,introEnd,duration:t,practice:!!song.practiceMode};
   }
-  const chart=()=>build(levels,8,false);
-  const practiceChart=()=>build(practiceLevels,4,true);
-  function grade(error, level) {
+  const chart=(id="happy")=>build(songs[id]);
+  function grade(error,note) {
     const abs=Math.abs(error);
-    const perfect=[.075,.070,.065,.058][level];
-    const good=[.145,.135,.125,.110][level];
-    return abs<=perfect?"perfect":abs<=good?"good":"miss";
+    return abs<=note.perfect?"perfect":abs<=note.good?"good":"miss";
   }
   function points(result,combo) {
     if(result==="perfect")return 100+Math.min(100,Math.max(0,combo-1)*5);
     if(result==="good")return 55+Math.min(50,Math.max(0,combo-1)*3);
     return -25;
   }
-  function nearest(notes,t) {
+  // The pending press closest to t. lane "c" is the pink button, "d" the yellow one.
+  const fits=(note,lane)=>!lane||note.kind==="n"||(lane==="d")===(note.kind==="d");
+  function nearest(notes,t,lane=null) {
     let best=null;
     for(const n of notes) {
-      if(n.status!=="pending"||n.demo)continue;
+      if(n.status!=="pending"||n.demo||n.kind==="e")continue;
       if(n.time-t>n.window)break;
-      if(Math.abs(n.time-t) <= n.window && (!best||Math.abs(n.time-t)<Math.abs(best.time-t)))best=n;
+      if(fits(n,lane)&&Math.abs(n.time-t)<=n.window&&(!best||Math.abs(n.time-t)<Math.abs(best.time-t)))best=n;
     }
     return best;
   }
-  const api={levels,practiceLevels,chart,practiceChart,grade,points,nearest};
+  const api={songs,chart,grade,points,nearest};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.HappyChart=api;
 })(typeof window!=="undefined"?window:globalThis);

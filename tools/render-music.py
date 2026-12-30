@@ -191,6 +191,111 @@ def title():
     a = int(round(L * SR)); y = s.master(.8)
     return np.concatenate([y[:, a:2 * a], y[:, a:a + SR // 2]], 1), L
 
+# ---- song 2: space techno in F minor
+CS = {"Fm": (41, [56, 60, 65, 68]), "Db": (37, [56, 61, 65, 68]), "Ab": (44, [56, 60, 63, 68]), "Eb": (39, [55, 58, 63, 67]), "Bbm": (46, [58, 61, 65, 70]), "C": (36, [55, 58, 64, 67])}
+NOVA = [  # the big lead
+    [(0, 77, 3), (3, 80, 3), (6, 84, 2), (8, 82, 3), (11, 80, 3), (14, 79, 2)],
+    [(0, 80, 3), (3, 77, 3), (6, 73, 2), (8, 84, 3), (11, 85, 3), (14, 84, 2)],
+    [(0, 87, 3), (3, 84, 3), (6, 80, 2), (8, 82, 3), (11, 84, 3), (14, 80, 2)],
+    [(0, 79, 3), (3, 82, 3), (6, 87, 4), (10, 86, 2), (12, 82, 2), (14, 79, 2)]]
+RIFF = [0, 12, 0, 3, 12, 0, 10, 0, 0, 12, 7, 0, 15, 0, 12, 10]
+ACC = [1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0]
+
+def biquad(x, fc, q):
+    w = 2 * np.pi * min(fc, 15000) / SR; al = np.sin(w) / (2 * q); c = np.cos(w); a0 = 1 + al
+    return sosfilt(np.array([[(1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, 1, -2 * c / a0, (1 - al) / a0]]), x)
+
+class Space(Song):
+    def acid(self, t, d, m, cut, accent, g=1.):
+        n = int(d * SR); x = saw(hz(m), n); e = np.exp(-np.arange(n) / SR * (14 if accent else 26))
+        y = biquad(x, cut * (3.2 if accent else 2.), 5) * e + biquad(x, cut, 4) * (1 - e)
+        self.put("lead", t, np.tanh(y * 1.5) * env(n, .002, .15, .6, .012), (.2 if accent else .13) * g, .15)
+    def pad(self, t, d, notes, g=1., bright=1800):
+        n = int(d * SR); shape = np.minimum(1, np.arange(n) / (.35 * SR)) * np.clip((n - np.arange(n)) / (.3 * SR), 0, 1)
+        for c in (0, 1):
+            y = sum(saw(hz(m + k / 100), n, rng.random()) for m in notes for k in (-14, 5, 13)); i = int(t * SR); y = (filt(filt(y, "low", bright), "high", 160) * shape)[:self.n - i]
+            self.bus["chord"][c, i:i + len(y)] += y * g * .04
+    def zap(self, t, f0, f1, d, g=1., pan=0.):
+        n = int(d * SR); x = np.arange(n) / SR; f = f1 + (f0 - f1) * np.exp(-x * 5 / d)
+        self.put("fx", t, np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-x * 3.2 / d) * np.minimum(1, x * 600), .3 * g, pan)
+    def tom(self, t, f, g=1., pan=0.):
+        n = int(.16 * SR); x = np.arange(n) / SR
+        self.put("drum", t, np.sin(2 * np.pi * (f * x + f * .05 * (1 - np.exp(-x * 40)))) * np.exp(-x * 20), .5 * g, pan)
+    def echo(self, beat):
+        b = self.bus["lead"]; dry = b.copy(); d = int(.75 * beat * SR)
+        for k in range(1, 4): b[:, d * k:] += dry[::-1 if k % 2 else 1, :-d * k] * .34 ** k
+
+def space_bar(s, t, beat, i, n, stage, key):
+    st = beat / 4; prog = [["Fm", "Fm", "Db", "Eb"], ["Fm", "Db", "Ab", "Eb"], ["Db", "Eb", "Fm", "Fm"], ["Fm", "Db", "Ab", "Eb"]][stage]
+    root, notes = CS[prog[i % 4]]; root += key; notes = [m + key for m in notes]; half = stage == 2; full = stage == 3
+    last = i % 4 == 3
+    for b in ([0, 1.5, 2.5] if half else [0, 1, 2, 3] + ([3.5] if last else [])): s.kick(t + b * beat)
+    for b in ([2] if half else [1, 3]): s.put("drum", t + b * beat, CLAP, .85)
+    for k in range(16):
+        s.put("drum", t + k * st, HAT, (.34 if k % 4 == 2 else .15) * (1.2 if stage else 1), -.35 if k % 2 else .35)
+        if k % 4 == 2 and not half: s.put("drum", t + k * st, OPEN, .5, .15)
+        if stage in (1, 3) and k % 2 == 0: s.put("drum", t + k * st, CRASH[:int(.12 * SR)] * np.linspace(1, 0, int(.12 * SR)), .22, -.2)
+        if not half and k % 4: s.bass(t + k * st, st * .9, root + (12 if last and k > 11 else 0), 1. if k % 4 == 2 else .75)
+        cut = 350 + 1500 * (i % 8 * 16 + k) / 128 + (500 if full else 0)
+        if not half: s.acid(t + k * st, st * (1.6 if ACC[k] else .85), root + 12 + RIFF[(k + 5 * (i % 2)) % 16], cut, ACC[k], 1. if stage < 3 else .7)
+    for k, f, p in ((3, 190, -.6), (6, 240, .6), (11, 160, -.4), (13, 280, .5)): s.tom(t + k * st, f, .7 if stage else .45, p)  # lopsided percussion
+    if half:
+        s.pad(t, 4 * beat, notes, 1.2, 1500 + 350 * i)
+        for a, l in ((0, 6), (6, 4), (10, 6)): s.bass(t + a * st, l * st * .95, root, 1.15)
+        for k in range(16): s.pluck(t + k * st, notes[[0, 2, 3, 1, 2, 0, 3, 2][k % 8]] + 12 + (12 if k % 6 == 5 else 0), .8, .7 * (-1) ** k)
+    else:
+        for a, l in ((2, 2), (6, 1.5), (9, 1.5), (12, 1.2), (14, 2)) if not full else ((0, 2.6), (3, 2.6), (6, 1.8), (8, 2.6), (11, 2.6), (14, 1.8)): s.chord(t + a * st, l * st * .92, notes, .75 if not full else 1.1, 3400 + 900 * stage)
+    if stage == 1 and i % 2:
+        for a, m, l in NOVA[i // 2 % 4][3:]: s.lead(t + a * st, l * st * .8, m + key, .7, True)
+    if full:
+        for a, m, l in NOVA[i % 4]: s.lead(t + a * st, l * st * .95, m + key - (12 if i // 4 == 1 else 0), 1.05)
+        for k in range(16): s.pluck(t + k * st, notes[k * 3 % 4] + 12, .55, .6 * (-1) ** k)
+    if last:
+        for k in (10, 12, 13, 14, 15): s.put("drum", t + k * st, SNARE, .3 + .03 * k)
+        s.zap(t + 3 * beat, 3000, 200, beat, .5)
+
+def space(sections, cues, keys):
+    beat = 60 / sections[0]["bpm"]; end = sections[-1]["start"] + 4 * beat; s = Space(end)
+    for sec in sections:
+        t = sec["start"]; key = keys[sec["level"]]; n = sec["beats"]; lv = min(3, sec["level"])
+        if sec["kind"] == "intro":
+            s.riser(t, n * beat, 1.); s.zap(t, 90, 1200, min(3, n / 2) * beat, .6)
+            for b in range(0, n, 4):
+                ch = CS[["Fm", "Db", "Ab", "Eb"][b // 4 % 4]][1]; s.pad(t + b * beat, 4 * beat, ch, 1., 700 + 250 * b)
+                for k in range(16): s.pluck(t + (b + k / 4) * beat, ch[[0, 2, 3, 1, 2, 0, 3, 2][k % 8]] + 12, .35 + .5 * b / n, .7 * (-1) ** k); s.put("drum", t + (b + k / 4) * beat, HAT, .05 + .2 * b / n)
+            for b in range(n // 2, n): s.kick(t + b * beat)
+            for b in range(4): s.zap(t + (n - 4 + b) * beat, 1800 if b == 3 else 900, 1700 if b == 3 else 880, .18, 1.)
+        elif sec["kind"] == "fill":
+            s.put("drum", t, CRASH, .8); s.put("bass", t, np.tanh(2 * KICK), .6); s.zap(t, 1600, 50, 3 * beat, 1.2); s.riser(t, n * beat, 1.3)
+            for b in range(0, n, 2): s.pad(t + b * beat, 2 * beat, [m + key for m in CS["C" if b >= n - 2 else "Bbm"][1]], 1., 900 + 500 * b)
+            s.roll(t + (n - 4) * beat, beat, 1.1)
+            if n > 4:
+                for k in range(16): s.tom(t + k / 4 * beat, 330 - 12 * k, .7 if k % 3 == 0 else .3, .7 * (-1) ** k)
+        elif sec["kind"] == "outro":
+            for b, d in ((0, .4), (.75, .4), (1.5, 2.6)): s.chord(t + b * beat, d * beat, [m + key for m in CS["Eb" if b < 1 else "Fm"][1]], 1.3, 7000); s.kick(t + b * beat); s.put("drum", t + b * beat, CLAP, .8)
+            s.bass(t + 1.5 * beat, 2.4 * beat, 41 + key, 1.2); s.put("drum", t + 1.5 * beat, CRASH, 1.); s.zap(t + 1.5 * beat, 2400, 40, 2.4 * beat, 1.2)
+        else:
+            s.put("drum", t, CRASH, 1.)
+            for i in range(n // 4): space_bar(s, t + i * 4 * beat, beat, i, n // 4, lv, key)
+    moves = [c for c in cues if "noteId" in c]; hold = None
+    for i, c in enumerate(cues):
+        if "noteId" in c: continue
+        e = max(m["time"] for m in moves if m["time"] < next((x["time"] for x in cues[i + 1:] if "noteId" not in x), 1e9))
+        s.duck[int((c["time"] - .02) * SR):int((e + .14) * SR)] = .45
+    k = int(.03 * SR); s.duck = np.convolve(s.duck, np.ones(k) / k, "same")
+    for c in moves:  # every move has its own sound in the song
+        t, kind = c["time"], c["kind"]; key = keys[c["level"]]
+        if kind == "n": s.tom(t, 420, 1.1); s.put("drum", t, CLAP, .55)
+        elif kind == "s": hold = t; s.zap(t, 200, 500, .15, 1.)
+        elif kind == "d": s.pluck(t, 89 + key, 1.7); s.pluck(t, 96 + key, 1.3); s.put("drum", t, CLAP, .35)
+        else: s.pluck(t, 84 + key, 1.7); s.put("drum", t, CLAP, .4)
+        if kind == "e":
+            n = int((t - hold) * SR); x = np.arange(n) / n
+            s.put("fx", hold, np.tanh(2 * np.sin(2 * np.pi * np.cumsum(170 * 2 ** (x * 2.4)) / SR)) * (.25 + .75 * x) * (1 - .5 * np.sin(2 * np.pi * np.cumsum(5 + 14 * x) / SR)) * np.clip((1 - x) * 30, 0, 1), .22)
+            s.put("drum", t, CRASH, .55); s.kick(t)
+    s.echo(beat)
+    return s.master()[:, :int((end + 1.4) * SR)]
+
 def save(name, y):
     pre = np.zeros((2, int(round((MARK + LEAD) * SR)))); m = int(MARK * SR); pre[:, m:m + 12] = .95
     y = np.concatenate([pre, y, np.zeros((2, SR // 4))], 1); out = ROOT / "assets/music"; out.mkdir(exist_ok=True, parents=True)
@@ -202,8 +307,11 @@ def save(name, y):
     print(name, "%.2fs" % (y.shape[1] / SR))
 
 if __name__ == "__main__":
-    js = 'const c=require("./src/chart.js");console.log(JSON.stringify([c.chart(),c.practiceChart()]))'
-    main, prac = json.loads(subprocess.check_output(["node", "-e", js], cwd=ROOT))
-    save("game", play(main["sections"], main["cues"], STYLE))
-    save("practice", play(prac["sections"], prac["cues"], [dict(prog=["F", "G"], tune=HOOK[:2], key=0, energy=1), dict(prog=["F", "G", "C", "C"], tune=HOOK[4:8], key=0, energy=1)]))
+    js = 'const c=require("./src/chart.js");console.log(JSON.stringify(Object.keys(c.songs).map(k=>c.chart(k))))'
+    data = {c["song"]["id"]: c for c in json.loads(subprocess.check_output(["node", "-e", js], cwd=ROOT))}
+    args = lambda k: (data[k]["sections"], data[k]["cues"])
+    save("game", play(*args("happy"), STYLE))
+    save("practice", play(*args("practiceHappy"), [dict(prog=["F", "G"], tune=HOOK[:2], key=0, energy=1), dict(prog=["F", "G", "C", "C"], tune=HOOK[4:8], key=0, energy=1)]))
+    save("space", space(*args("space"), [0, 0, 0, 2]))
+    save("practice2", space(*args("practiceSpace"), [0] * 6))
     y, L = title(); save("title", y); print("title loop length", L)
