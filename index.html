@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#7b23eb">
+  <meta name="description" content="ハッピーの掛け声を聞いて、チュッ！のタイミングでタップする宇宙のリズムゲーム。">
+  <title>ハッピー☆チュッ！ MADNESS! | 宇宙のリズムゲーム</title>
+  <link rel="stylesheet" href="src/style.css">
+  <script src="src/voice.js" defer></script>
+  <script src="src/chart.js" defer></script>
+  <script src="src/game.js" defer></script>
+</head>
+<body>
+<main class="app">
+  <header class="topbar">
+    <a href="./" class="brand" aria-label="ハッピー☆チュッ！ ホーム"><span class="brand-orbit">✦</span><span>HAPPY<span class="brand-chu"> CHU!</span></span></a>
+    <div class="header-actions">
+      <div class="best-pill"><span>BEST</span><b id="best">0</b></div>
+      <button id="soundBtn" class="icon-btn" aria-label="音声をオフにする" aria-pressed="true">♫ <span>ON</span></button>
+    </div>
+  </header>
+  <div class="heading">
+    <div class="eyebrow"><span class="star">✧</span> COSMIC RHYTHM / MADNESS <span class="star">✧</span></div>
+    <h1>ハッピー<span class="title-star">☆</span><span class="title-chu">チュッ！</span></h1>
+    <p>ハッピーで加速。チュッで爆発。</p>
+  </div>
+  <div class="game-layout">
+    <section class="play-panel" aria-label="ゲームステージ">
+      <div class="stage-head">
+        <span class="stage-badge"><span class="status-dot"></span><span id="levelTag">STAGE 01</span></span>
+        <span id="levelName" class="level-name">NORMAL？</span>
+        <button id="pauseBtn" class="pause-btn" disabled aria-label="一時停止">Ⅱ</button>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="scene" width="840" height="464" aria-hidden="true"></canvas>
+        <div id="callout" class="callout idle">ハッピー…？</div>
+        <div id="judgment" class="judgment" aria-hidden="true"></div>
+        <div id="countdown" class="countdown" hidden></div>
+        <div class="stage-names"><span>✦ ピピ星人</span><span>☆ ポポ星人</span></div>
+        <div id="overlay" class="overlay" hidden>
+          <div class="overlay-card">
+            <div class="overlay-symbol" id="overlaySymbol">✦</div>
+            <h2 id="overlayTitle">準備はいい？</h2>
+            <p id="overlayText">「ハッピー！」を聞いたら<br>「チュッ！」でタップ！</p>
+            <button id="startBtn" class="start-btn">ゲームスタート！ <span>▶</span></button>
+            <small id="overlaySmall">音を出して遊ぼう！</small>
+          </div>
+        </div>
+      </div>
+      <div class="timing-wrap">
+        <div class="timing-label"><span>タイミング</span><span class="target-label">ここでチュッ！</span></div>
+        <div class="timing-meter" id="meter" aria-hidden="true"><div class="meter-grid"></div><div class="hit-zone"></div><div class="hit-line"></div><div id="markers"></div><div class="hit-arrow">▼</div></div>
+      </div>
+      <div class="controls">
+        <button id="hitBtn" class="hit-btn ready"><span class="hit-heart">♥</span><span id="hitLabel">スタート！<small>タップ / SPACE</small></span><span class="hit-spark">✦</span></button>
+      </div>
+    </section>
+    <aside class="side-panel">
+      <section class="score-card">
+        <div class="score-top"><span>スコア</span><span class="tiny-star">✦</span></div>
+        <div id="score" class="score-number">0</div>
+        <div class="combo-row"><div><div class="stat-label">COMBO</div><div id="combo" class="combo-number">0<span> HIT</span></div></div><div><div class="stat-label">PERFECT</div><div id="perfect" class="combo-number">0</div></div></div>
+      </section>
+      <section class="progress-card">
+        <div class="progress-head"><span>狂気レベル</span><span id="progressText">0 / 0</span></div>
+        <div class="progress-track"><div id="progressBar"></div></div>
+        <div class="levels" id="levels">
+          <div class="level active"><b>1</b><span>NORMAL？</span><i>●</i></div>
+          <div class="level"><b>2</b><span>暴走するくちばし</span><i>○</i></div>
+          <div class="level"><b>3</b><span>変則宇宙電波</span><i>○</i></div>
+          <div class="level"><b>4</b><span>MADNESS MAX！</span><i>○</i></div>
+        </div>
+      </section>
+      <section class="how-card">
+        <h2>あそびかた</h2>
+        <div><b class="how-chip cyan">ハッピー</b><span>かけ声を聞こう</span></div>
+        <div><b class="how-chip pink">チュッ！</b><span>ぴったりで押そう</span></div>
+        <p>成功で得点・コンボUP。<br>タイミングを外すとズッコケ！</p>
+      </section>
+    </aside>
+  </div>
+  <footer><span>✦</span> ALIEN LOVE / MADNESS EDITION <span>✦</span></footer>
+  <div class="sr-only" id="live" aria-live="polite"></div>
+</main>
+</body>
+</html>
