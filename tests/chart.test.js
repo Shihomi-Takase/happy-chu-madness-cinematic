@@ -45,4 +45,8 @@ const ch=chart("chill");
 assert.ok(ch.duration>85&&ch.duration<105);
 assert.ok(ch.notes.every(n=>"cse".includes(n.kind)));
 for(const n of ch.notes){const b=(n.time-ch.stages[n.level].play)/ch.stages[n.level].beat,f=b-Math.floor(b+1e-6);assert.ok(Math.abs(f)<.01||Math.abs(f-2/3)<.01)}
+// Every place that names the version must agree, or phones would keep the old copy.
+const html=require("fs").readFileSync(require("path").join(__dirname,"../index.html"),"utf8"),v=require("fs").readFileSync(require("path").join(__dirname,"../version.txt"),"utf8").trim();
+assert.ok(html.includes(`GAME_VERSION="${v}"`)&&html.includes(`</span> v${v}</footer>`));
+for(const m of html.matchAll(/\?v=(\d+)"/g))assert.equal(m[1],v);
 console.log("PASS: 46 cues, 4 stages, time ordering, scoring, duplicate protection, early/late windows.");

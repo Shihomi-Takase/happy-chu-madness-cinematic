@@ -86,6 +86,10 @@ python3 -m http.server 8000
 - 声：HTS Voice "Mei" © 2009–2013 Nagoya Institute of Technology（MMDAgent Project Team）、[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。Open JTalk で合成し、ピッチと音質を加工。
 - 曲：このゲームのためのオリジナル。`tools/render-music.py` で生成。
 
+## 更新するとき
+
+`version.txt`、`index.html` の `GAME_VERSION`・`?v=`・フッターの番号をそろえて上げる（そろっていないとテストが失敗する）。開いたときに古い版なら、自動で新しい版に切り替わる。
+
 ## テスト
 
 Node.js で外部依存なしに実行可能：
