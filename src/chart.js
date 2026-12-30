@@ -73,7 +73,7 @@
       stages.push({index:i,start,play:t,name:level.name,demo:!!level.demo,guide:level.guide||level.hint});
       const beat=section("stage",i,level.groups.reduce((a,x)=>a+x.len,0));
       for(const group of level.groups) {
-        cues.push({time:t,type:group.call,level:i});
+        cues.push({time:t,type:group.call,level:i,beat});
         const moves=parse(group.moves);
         moves.forEach((m,j)=>{
           const note={id:id++,time:t+m.beat*beat,level:i,kind:m.kind,window:level.window,perfect:level.perfect,good:level.good,status:"pending",demo:!!level.demo,nui:null};

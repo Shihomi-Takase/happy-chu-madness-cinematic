@@ -9,12 +9,15 @@
   const FEVER=15, REWIND=1.5;
   let selected="happy", data=chart(selected), state="idle", score=0, combo=0, bestCombo=0, perfect=0, good=0, misses=0, extras=0;
   let activeLevel=0, nextAudio=0, offset=0, anchor=0, audioCtx=null, buffers={}, activeSources=new Set(), soundOn=true;
-  let lastEffect=null, lastNori=-Infinity, lastCue={type:"idle",time:-Infinity}, lastPress={c:-Infinity,d:-Infinity}, startBusy=false;
-  let master=null, musicBus=null, duck=null, music=null, ctxZero=null, opened=false, primary=null, secondary=null, tertiary=null;
+  let lastEffect=null, lastNori=-Infinity, lastCue={type:"idle",time:-Infinity}, lastPress={c:-Infinity,d:-Infinity}, startBusy=false, startNo=0;
+  let master=null, musicBus=null, voiceVol=null, musicVol=null, dry=null, wet=null, graph=null, music=null, ctxZero=null, opened=false, primary=null, secondary=null, tertiary=null;
   let holding=null, bubble=null, deltas=[], crashCount=0, lastIeh=-Infinity, finalMood="normal";
   const load=k=>{try{return Number(localStorage.getItem(k))||0}catch{return 0}};
   const store=(k,v)=>{try{localStorage.setItem(k,String(v))}catch{}};
   let calib=Math.max(-.3,Math.min(.3,load(CALIB)));   // seconds this player's setup runs late
+  const saved=(k,d)=>{const v=localStorageGet(k);return v===null?d:Math.max(0,Math.min(1.6,Number(v)||0))};
+  function localStorageGet(k){try{const v=localStorage.getItem(k);return v===undefined?null:v}catch{return null}}
+  const volume={music:saved("happy-chu-vol-music-v1",1),voice:saved("happy-chu-vol-voice-v1",.65)};
   const best={happy:load(BEST.happy),space:load(BEST.space)};
   const songKey=()=>data.song.next||data.song.id;
   function saveHigh(){const k=data.song.id,record=score>best[k];if(record){best[k]=score;store(BEST[k],score)}showBest();return record}
@@ -46,7 +49,7 @@
     $("overlaySmall").textContent=small;$("overlaySymbol").textContent=symbol;$("overlay").hidden=false;
   }
   function selectSong(id){
-    if(state!=="idle")return;selected=id;reset(id);setMode("idle");showBest();file(data.song.file);
+    if(state!=="idle"||startBusy)return;selected=id;reset(id);setMode("idle");showBest();file(data.song.file);
     for(const k in best)$("song-"+k).setAttribute("aria-pressed",String(k===id));
     $("practiceBtn").innerHTML="はじめてなら <b>れんしゅう</b>（"+(id==="space"?35:20)+"秒）";
     showCalib();
@@ -54,39 +57,74 @@
   function showCalib(){$("calibBtn").hidden=!calib;$("calibBtn").textContent="ズレ補正 "+(calib>0?"+":"")+Math.round(calib*1000)+"ms ・ タップで解除"}
   // ---- Audio. Songs start with a click (see tools/render-music.py): finding it after decoding
   // cancels the MP3 encoder delay, which differs between browsers.
-  const LEAD=.2, TITLE_LOOP=64*60/124, VOICE_RATE=[1,1.03,1,1.05];
+  const LEAD=.2, TITLE_LOOP=64*60/124;
   const files={};
-  const file=name=>files[name]||(files[name]=typeof fetch!=="function"?Promise.resolve(null):fetch("assets/music/"+name+".mp3?v=3").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null));
+  const file=name=>files[name]||(files[name]=typeof fetch!=="function"?Promise.resolve(null):fetch("assets/music/"+name+".mp3?v=4").then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()}).catch(()=>null));
   file("title");
   const songs={};
   function loadSong(name){
+    if(name!=="title")for(const k in songs)if(k!==name&&k!=="title"){delete songs[k];delete files[k]}   // a decoded song is ~30 MB
     return songs[name]||(songs[name]=(async()=>{
       const bytes=await file(name);if(!bytes){delete files[name];delete songs[name];return null}
       const buffer=await new Promise((ok,no)=>{const p=audioCtx.decodeAudioData(bytes,ok,no);if(p&&p.catch)p.catch(no)});
       const d=buffer.getChannelData(0),n=Math.min(d.length,Math.floor(buffer.sampleRate*.27));let peak=0,at=0;
       for(let i=0;i<n;i++)if(Math.abs(d[i])>peak){peak=Math.abs(d[i]);at=i}
       return {buffer,zero:at/buffer.sampleRate+LEAD};
-    })().catch(()=>null));
+    })().catch(()=>null).then(v=>{if(!v){delete songs[name];delete files[name]}return v}));
   }
-  async function ensureAudio(){
-    if(!audioCtx){
-      const AC=window.AudioContext||window.webkitAudioContext;
-      if(!AC)return;
-      try{audioCtx=new AC({latencyHint:"interactive"})}catch{return}
-      const limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-5;limiter.ratio.value=12;limiter.attack.value=.001;limiter.release.value=.12;
-      master=audioCtx.createGain();master.gain.value=soundOn?.85:0;const out=audioCtx.createGain();out.gain.value=.7;master.connect(limiter).connect(out).connect(audioCtx.destination);
-      musicBus=audioCtx.createBiquadFilter();musicBus.type="lowpass";musicBus.frequency.value=20000;duck=audioCtx.createGain();musicBus.connect(duck).connect(master);
+  // A fresh chain for every play. Filters and compressors keep internal state; if that ever goes bad
+  // (seen on iOS as "no sound after one play"), it must not survive into the next song.
+  // "Under water" is a cross-fade to a fixed low-pass path, never a swept filter.
+  function buildGraph(){
+    if(graph)for(const n of graph)try{n.disconnect()}catch{}
+    const gain=v=>{const n=audioCtx.createGain();n.gain.value=v;return n};
+    master=gain(soundOn?1:0);musicBus=gain(1);dry=gain(1);wet=gain(0);musicVol=gain(volume.music);voiceVol=gain(volume.voice);
+    const low=audioCtx.createBiquadFilter();low.type="lowpass";low.frequency.value=420;
+    const limiter=audioCtx.createDynamicsCompressor();limiter.threshold.value=-4;limiter.knee.value=4;limiter.ratio.value=12;limiter.attack.value=.002;limiter.release.value=.1;
+    const out=gain(.9);
+    musicBus.connect(dry).connect(musicVol);musicBus.connect(low).connect(wet).connect(musicVol);musicVol.connect(master);voiceVol.connect(master);
+    master.connect(limiter).connect(out).connect(audioCtx.destination);
+    graph=[master,musicBus,dry,wet,low,musicVol,voiceVol,limiter,out];
+  }
+  let live=false;   // did the last check see the audio clock move?
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  // iOS can hand back a context that says "running" while its clock stands still. Only a moving clock counts.
+  async function alive(){
+    if(!audioCtx||audioCtx.state!=="running")return false;
+    const from=audioCtx.currentTime;for(let i=0;i<10;i++){await wait(25);if(!audioCtx||audioCtx.state!=="running")return false;if(audioCtx.currentTime>from)return true}
+    return false;
+  }
+  // Watched all the time, so a tap already knows whether the context is dead and can replace it
+  // synchronously: iOS only lets a new one start inside the tap itself.
+  let stalled=false,lastTick=-1,still=0;
+  setInterval(()=>{
+    if(!audioCtx||document.hidden){lastTick=-1;still=0;return}
+    const now=audioCtx.currentTime;
+    if(audioCtx.state==="running"&&now!==lastTick){still=0;stalled=false}else if(++still>=3)stalled=true;
+    lastTick=now;
+  },200);
+  function dropContext(){const old=audioCtx;audioCtx=null;graph=null;music=null;activeSources.clear();stalled=false;still=0;lastTick=-1;try{if(old)old.close().catch(()=>{})}catch{}}
+  let ensuring=null;
+  const ensureAudio=()=>ensuring||(ensuring=openAudio().finally(()=>{ensuring=null}));
+  async function openAudio(){
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+    live=false;if(stalled)dropContext();
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        if(!audioCtx||audioCtx.state==="closed"){audioCtx=new AC({latencyHint:"interactive"});graph=null;music=null;activeSources.clear();buildGraph()}
+        if(audioCtx.state!=="running")await Promise.race([audioCtx.resume().catch(()=>{}),wait(1000)]);
+        live=await alive();if(live)break;
+      }catch{}
+      if(attempt===0)dropContext();   // start over with a new one
     }
+    if(!audioCtx||buffers.happy)return;
     try{
-      await Promise.race([audioCtx.resume(),new Promise(r=>setTimeout(r,800))]);
-      if(!buffers.happy){
-        const decode=async name=>{
-          const s=atob(window.CUE_VOICES[name]);const a=new Uint8Array(s.length);
-          for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
-          return await audioCtx.decodeAudioData(a.buffer);
-        };
-const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decode));buffers=Object.fromEntries(names.map((n,i)=>[n,all[i]]));
-      }
+      const decode=async name=>{
+        const s=atob(window.CUE_VOICES[name]);const a=new Uint8Array(s.length);
+        for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
+        return await new Promise((ok,no)=>{const p=audioCtx.decodeAudioData(a.buffer,ok,no);if(p&&p.catch)p.catch(no)});
+      };
+      const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decode));buffers=Object.fromEntries(names.map((n,i)=>[n,all[i]]));
     }catch{ /* The visual rhythm remains playable without audio. */ }
   }
   const audible=()=>audioCtx&&audioCtx.state==="running";
@@ -105,75 +143,100 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
   async function titleMusic(delay=0){
     if(!audioCtx)return;const due=audioCtx.currentTime+delay,song=await loadSong("title");
     if(!song||state==="running"||state==="paused"||startBusy)return;
-    playSong(song,Math.max(due,audioCtx.currentTime+.03),0,.42,true);
+    playSong(song,Math.max(due,audioCtx.currentTime+.03),0,1,true);
   }
   // time is on the chart; the clip starts early by its own attack time so the syllable is on the beat.
-  function voice(name,when,level,rate=1){
+  function voice(name,when,level,rate=1,from=0,len=undefined){
     if(!audible()||!buffers[name])return;
     const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
-    source.buffer=buffers[name];gain.gain.value=level;source.playbackRate.value=rate;source.connect(gain).connect(master);
+    source.buffer=buffers[name];gain.gain.value=level;source.playbackRate.value=rate;source.connect(gain).connect(voiceVol);
     activeSources.add(source);source.onended=()=>{activeSources.delete(source);try{source.disconnect();gain.disconnect()}catch{}};
-    source.start(Math.max(audioCtx.currentTime,when-window.VOICE_LEAD[name]/rate));
+    const at=Math.max(audioCtx.currentTime,when-(from?0:window.VOICE_LEAD[name])/rate);
+    if(len)source.start(at,from,len);else source.start(at,from);
   }
   function playCue(cue){
     if(ctxZero===null||cue.type==="hold")return;
-    if(["happy","odeko","charge"].includes(cue.type)&&duck){   // the song bows to the call
-      const at=Math.max(audioCtx.currentTime,ctxZero+cue.time-.04);
-      duck.gain.setTargetAtTime(.5,at,.012);duck.gain.setTargetAtTime(1,at+.42,.05);
-    }
-    voice(cue.type,ctxZero+cue.time,cue.type==="hai"?.6:1,cue.kind==="d"?1.2:data.song.id==="happy"?VOICE_RATE[cue.level]:1);
+    const at=ctxZero+cue.time;
+    if(cue.type==="happy"){   // ハッ on the beat, ピー exactly on the half beat, at any tempo
+      const [end,pi]=window.HAPPY_SPLIT;voice("happy",at,1,1,0,end);voice("happy",at+cue.beat/2,1,1,pi);
+    }else voice(cue.type,at,cue.type==="hai"?.6:1,cue.kind==="d"?1.2:1);
   }
-  // Small feedback blips, quiet so the voices remain clear.
+  // Feedback right under the finger. Perfect = deep smack + bell, good = plain smack, miss = buzz.
   function fx(type){
     if(!audible())return;
-    const t=audioCtx.currentTime, osc=audioCtx.createOscillator(), gain=audioCtx.createGain(), bad=type==="miss", len=bad?.28:.15;
-    osc.type=bad?"sawtooth":"triangle";
-    osc.frequency.setValueAtTime(bad?300:type==="nori"?1100:590,t);
-    osc.frequency.exponentialRampToValueAtTime(bad?38:type==="perfect"?1550:type==="nori"?1700:980,t+len*.75);
-    gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(bad?.13:.04,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+len);
-    osc.connect(gain).connect(master);osc.start(t);osc.stop(t+len+.01);
-    activeSources.add(osc);osc.onended=()=>{activeSources.delete(osc);try{osc.disconnect();gain.disconnect()}catch{}};
+    const t=audioCtx.currentTime;
+    const tone=(wave,f0,f1,len,vol,at=0)=>{
+      const osc=audioCtx.createOscillator(),gain=audioCtx.createGain(),s=t+at;osc.type=wave;
+      osc.frequency.setValueAtTime(f0,s);osc.frequency.exponentialRampToValueAtTime(f1,s+len*.8);
+      gain.gain.setValueAtTime(.0001,s);gain.gain.exponentialRampToValueAtTime(vol,s+.004);gain.gain.exponentialRampToValueAtTime(.0001,s+len);
+      osc.connect(gain).connect(voiceVol);osc.start(s);osc.stop(s+len+.01);
+      activeSources.add(osc);osc.onended=()=>{activeSources.delete(osc);try{osc.disconnect();gain.disconnect()}catch{}};
+    };
+    if(type==="miss")tone("sawtooth",300,38,.28,.3);
+    else if(type==="nori")tone("square",1300,700,.05,.16);
+    else{tone("sine",330,70,.12,.75);tone("square",2400,900,.025,.22);if(type==="perfect"){tone("triangle",2093,2090,.3,.2,.01);tone("triangle",3136,3130,.36,.13,.03)}}
+  }
+  // ヌイー！: a run of little bells on top of the song (pentatonic, so it fits every chord).
+  function jingle(){
+    if(!audible())return;const t=audioCtx.currentTime,up=songKey()==="space"?[1397,1661,1865,2093,2489,2794]:[1568,1760,2093,2349,2637,3136];
+    up.forEach((f,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain(),s=t+.05+i*.045;o.type="triangle";o.frequency.value=f;g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.12,s+.005);g.gain.exponentialRampToValueAtTime(.0001,s+.25);o.connect(g).connect(voiceVol);o.start(s);o.stop(s+.27);activeSources.add(o);o.onended=()=>activeSources.delete(o)});
   }
   // A clear mistake makes the whole song sound as if it went under water for a moment.
   function dunk(){
-    if(!audible()||!musicBus)return;const f=musicBus.frequency,t=audioCtx.currentTime;
-    f.cancelScheduledValues(t);f.setValueAtTime(380,t);f.setValueAtTime(380,t+.16);f.exponentialRampToValueAtTime(20000,t+.42);
+    if(!audible()||!dry)return;const t=audioCtx.currentTime;
+    for(const [node,during,after] of [[dry,.12,1],[wet,1,0]]){const g=node.gain;g.cancelScheduledValues(t);g.setTargetAtTime(during,t,.008);g.setTargetAtTime(after,t+.17,.06)}
   }
-  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear();stopMusic();if(duck){duck.gain.cancelScheduledValues(0);duck.gain.setTargetAtTime(1,audioCtx.currentTime,.02)}}
-  function setSound(on){soundOn=on;$("soundBtn").setAttribute("aria-pressed",String(on));$("soundBtn").setAttribute("aria-label",on?"音声をオフにする":"音声をオンにする");$("soundBtn").innerHTML=on?"♫ <span>ON</span>":"♪ <span>OFF</span>";if(master)master.gain.value=on?.85:0}
+  function stopAudio(){for(const source of activeSources){try{source.stop()}catch{}}activeSources.clear();stopMusic()}
+  function setSound(on){soundOn=on;$("soundBtn").setAttribute("aria-pressed",String(on));$("soundBtn").setAttribute("aria-label",on?"音声をオフにする":"音声をオンにする");$("soundBtn").innerHTML=on?"♫ <span>ON</span>":"♪ <span>OFF</span>";if(master)master.gain.value=on?1:0}
   function reset(id){
     data=chart(id);score=combo=bestCombo=perfect=good=misses=extras=0;offset=0;nextAudio=0;holding=null;bubble=null;deltas=[];
     lastEffect=null;lastNori=-Infinity;lastCue={type:"idle",time:-Infinity};lastPress={c:-Infinity,d:-Infinity};lastIeh=-Infinity;
-    $("judgment").className="judgment";updateStats();updateStage(0);
+    $("judgment").className="judgment";stopUntil=joyAt=punchAt=-Infinity;partyAt=null;party.length=0;updateStats();updateStage(0);
   }
   const buttonText=()=>songKey()==="space"?"ほっぺ<small>F / ←</small>":"チュッ！<small>タップ / SPACE</small>";
-  async function start(id){
+  async function start(id,silent=false){
     if(startBusy)return;startBusy=true;
+    const mine=startNo+1;try{await begin(id,silent)}finally{if(startNo===mine)startBusy=false}
+  }
+  function trouble(title,text,wasPaused,id){
+    const target=wasPaused?undefined:id;if(!wasPaused)state="finished";$("hitBtn").disabled=true;
+    overlay(title,text,"もう一度ためす","","♫",()=>start(target),"音なしで遊ぶ",()=>start(target,true));
+  }
+  async function begin(id,silent){
+    const no=++startNo;   // "やめる" while loading cancels this start
     const wasPaused=state==="paused"&&!id;id=id||data.song.id;
     openSplash(false);
-    await ensureAudio();
+    if(!silent)await ensureAudio();
+    if(no!==startNo)return;
     let song=null;
+    if(!silent&&(window.AudioContext||window.webkitAudioContext)&&!(audible()&&live)){
+      trouble("音が出せません","iPhoneの音が止まっているみたい。<br>もう一度タップで直ることが多いよ。",wasPaused,id);return;
+    }
     if(audible()){
       $("hitLabel").innerHTML="よみこみ中…";
       const name=window.HappyChart.songs[id].file;
-      song=await Promise.race([loadSong(name),new Promise(r=>setTimeout(()=>r(null),8000))]);
+      song=await Promise.race([loadSong(name),new Promise(r=>setTimeout(()=>r(null),20000))]);
+      if(no!==startNo)return;
+      if(!song&&!silent&&location.protocol!=="file:"){trouble("音楽を読みこめませんでした","電波のよい所でもう一度ためしてみてね。",wasPaused,id);return}
     }
-    stopAudio();
+    stopAudio();if(audioCtx)buildGraph();
+    stopUntil=joyAt=punchAt=-Infinity;partyAt=null;bubble=null;lastEffect=null;lastNori=-Infinity;
     if(wasPaused)offset=Math.max(0,offset-REWIND);   // a run-up, so nobody restarts into a miss
     else{state="starting";reset(id)}
     nextAudio=data.cues.findIndex(c=>c.time>=offset-.001);
     if(nextAudio===-1)nextAudio=data.cues.length;
-    if(audible()){
+    if(audible()&&!silent){
       // Everything on screen follows the moment the sound is actually heard.
       const when=audioCtx.currentTime+.08;ctxZero=when-offset;
-      if(song)playSong(song,when,offset,songKey()==="space"?.29:.34);
+      if(song)playSong(song,when,offset,1);
       anchor=clock()+.08+latency()-offset;
     }else{ctxZero=null;anchor=clock()-offset}
     state="running";setMode(data.practice?"practice":"play");if(window.innerWidth<=650)window.scrollTo(0,0);
     $("overlay").hidden=true;$("pauseBtn").disabled=false;$("hitBtn").disabled=$("decoBtn").disabled=false;$("hitBtn").classList.remove("ready");$("hitLabel").innerHTML=buttonText();
-    $("hitBtn").focus({preventScroll:true});startBusy=false;
+    $("hitBtn").focus({preventScroll:true});if(document.hidden)pause("別の画面を開いたため、一時停止しました。");
   }
   function toTitle(){
+    startNo++;startBusy=false;
     stopAudio();state="idle";selectSong(selected);
     for(const id of ["overlay","guide","countdown","bubble"])$(id).hidden=true;
     $("pauseBtn").disabled=true;$("callout").textContent="ハッピー…？";$("callout").className="callout idle";
@@ -216,6 +279,39 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
   }
   // ---- Judgement
   const ms=d=>Math.round(Math.abs(d)*1000)+"ms";
+  // Hit stop: the picture freezes on the exact moment of contact while the song keeps going.
+  let stopUntil=-Infinity, stopWall=0, stopLen=0, punchAt=-Infinity, punchKind="", joyAt=-Infinity, partyAt=null;
+  function impact(t,kind,lane){
+    stopLen=reduce?0:{perfect:.1,good:.05,nori:.03,miss:.07}[kind];stopUntil=t+stopLen;stopWall=performance.now()/1000;punchAt=t;punchKind=kind;
+    const el=$("stage");el.classList.remove("hit-perfect","hit-good");
+    if(kind==="perfect"||kind==="good"){void el.offsetWidth;el.classList.add("hit-"+kind)}
+    const ring=document.createElement("i");ring.className="ring "+kind;$(BTN[lane]).appendChild(ring);setTimeout(()=>ring.remove(),450);
+    if(kind==="perfect"&&typeof navigator!=="undefined"&&navigator.vibrate)navigator.vibrate(18);
+  }
+  const party=[];
+  // ヌイー！ throws hearts, stars and confetti over the whole page.
+  function celebrate(t){
+    joyAt=t;jingle();if(reduce)return;
+    const c=$("party"),box=$("stage").getBoundingClientRect?$("stage").getBoundingClientRect():null;if(!box||!c.getContext)return;
+    const x=box.left+box.width*.72,y=box.top+box.height*.5,k=Math.min(1.5,Math.max(.8,box.width/520)),n=songKey()==="space"?20:combo>=FEVER?46:32;
+    for(let i=0;i<n;i++){const a=-Math.PI/2+(i/n-.5)*Math.PI*1.9,v=(240+Math.random()*520)*k;party.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-120*k,s:(8+Math.random()*13)*k,r:Math.random()*6,w:(Math.random()-.5)*9,c:JOY[i%JOY.length],k:i%3,b:performance.now()/1000,l:.95+Math.random()*.5})}
+    if(party.length>180)party.splice(0,party.length-180);
+  }
+  const JOY=["#ff2ba7","#ffeb00","#00efff","#b8ff00","#ff8a00","#ffffff"];
+  let partyClock=0;
+  function paintParty(){
+    const c=$("party");if(!c.getContext)return;const now=performance.now()/1000,dt=Math.min(.04,now-partyClock);partyClock=now;
+    if(!party.length){if(c.width!==1){c.width=c.height=1}return}
+    if(c.width!==window.innerWidth||c.height!==window.innerHeight){c.width=window.innerWidth;c.height=window.innerHeight}
+    const q=c.getContext("2d");q.clearRect(0,0,c.width,c.height);q.lineJoin="round";
+    for(let i=party.length-1;i>=0;i--){const p=party[i],age=now-p.b;if(age>p.l){party.splice(i,1);continue}
+      p.vy+=720*dt;p.vx*=1-dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=p.w*dt;
+      q.save();q.globalAlpha=Math.min(1,(p.l-age)*4);q.translate(p.x,p.y);q.rotate(p.k===2?p.r:Math.sin(p.r)*.5);q.fillStyle=p.c;q.strokeStyle=INK;q.lineWidth=2;q.beginPath();
+      if(p.k===0){const s=p.s/14;q.moveTo(0,10*s);q.bezierCurveTo(-26*s,-9*s,-13*s,-24*s,0,-11*s);q.bezierCurveTo(13*s,-24*s,26*s,-9*s,0,10*s)}
+      else if(p.k===1)for(let j=0;j<10;j++){const a=j*Math.PI/5,rr=j%2?p.s*.45:p.s;q.lineTo(Math.cos(a)*rr,Math.sin(a)*rr)}
+      else q.rect(-p.s*.6,-p.s*.25,p.s*1.2,p.s*.5);
+      q.closePath();q.fill();q.stroke();q.restore()}
+  }
   function flash(cls,html,live){
     const el=$("judgment");el.className="judgment "+cls;el.innerHTML=html;void el.offsetWidth;el.classList.add("show");$("live").textContent=live;
   }
@@ -238,7 +334,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     const s=$("stage");s.classList.remove("shake");void s.offsetWidth;s.classList.add("shake");
     if(typeof navigator!=="undefined"&&navigator.vibrate)navigator.vibrate([40,30,60]);
   }
-  function resolve(note,result,t,delta=null,why=null){
+  function resolve(note,result,t,delta=null,why=null,lane="c"){
     if(note.status!=="pending")return;
     note.status=result;
     if(result==="perfect"){perfect++;combo++}else if(result==="good"){good++;combo++}else{misses++;combo=0}
@@ -251,17 +347,17 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
       if(why)wreck(t,why,delta,note);
       else{lastEffect={type:"sleep",time:t};flash("miss","スルー…<small>"+(note.kind==="e"?"離しそこねた":"おくれた")+(p?" "+p:"")+"</small>","スルー")}
     }else if(note.kind==="n"){
-      lastNori=t;fx("nori");flash("good nori","ハイ！","ハイ！");
+      lastNori=t;fx("nori");impact(t,"nori",lane);flash("good nori","ハイ！","ハイ！");
     }else if(note.kind==="s"){
-      holding={end:data.notes[note.id+1],from:t};flash("good nori","ん〜〜〜","チャージ中");fx("nori");
+      holding={end:data.notes[note.id+1],from:t};flash("good nori","ん〜〜〜","チャージ中");fx("nori");impact(t,"nori",lane);
     }else{
       const big=note.kind==="e";
-      lastEffect={type:result,time:t,at:note.kind==="d"?"d":"c",big};fx(result);
-      const label=result==="perfect"?(big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD!";
+      impact(t,result,note.kind==="d"?"d":"c");lastEffect={type:result,time:t+stopLen,at:note.kind==="d"?"d":"c",big};fx(result);
+      const label=result==="perfect"?(big?"ブチュ〜ッ!!":"狂チュッ!!"):"GOOD";
       const how=Math.abs(delta)<.013?"ぴったり":(delta<0?"はやい ":"おそい ")+ms(delta);
       flash(result+(note.kind==="d"?" low":""),label+"<small>"+(data.practice?"":(result==="perfect"?"PERFECT ":"")+"+"+p+" ・ ")+how+"</small>",label);
       if(result==="perfect"){
-        const at=note.nui===null?t+.05:Math.max(t,note.nui);popo(NUI,"",at,.6);
+        const at=note.nui===null?t+.16:Math.max(t,note.nui);popo(NUI,"love",at,.75);partyAt=at;
         if(note.nui!==null&&ctxZero!==null)voice("nui",Math.max(audioCtx.currentTime,ctxZero+note.nui),.62,note.nuiRate);
       }
     }
@@ -292,7 +388,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     const t=position();if(!playable(t)||t-lastPress[lane]<.065)return;
     const j=t-calib;lastPress[lane]=t;expire(j);dent(lane);
     const n=nearest(data.notes,j,lane);
-    if(n){const d=j-n.time,result=grade(d,n);resolve(n,result,t,d,result==="miss"?(d<0?"early":"late"):null);return}
+    if(n){const d=j-n.time,result=grade(d,n);resolve(n,result,t,d,result==="miss"?(d<0?"early":"late"):null,lane);return}
     const other=nearest(data.notes,j);
     if(other){resolve(other,"miss",t,j-other.time,"wrong");return}
     extras++;combo=0;if(!data.practice)score-=35;wreck(t,"free",null);updateStats();
@@ -311,6 +407,11 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
   $("calibBtn").addEventListener("click",()=>{calib=0;store(CALIB,0);showCalib()});
   $("practiceBtn").addEventListener("click",()=>{if(state==="idle")return start(window.HappyChart.songs[selected].practice)});
   for(const k in best)$("song-"+k).addEventListener("click",()=>selectSong(k));
+  for(const k of ["music","voice"]){
+    const el=$("vol-"+k),base=k==="music"?1:.65;el.value=String(Math.round(volume[k]/base*50));
+    el.addEventListener("input",()=>{volume[k]=Number(el.value)/50*base;store("happy-chu-vol-"+k+"-v1",volume[k]);const n=k==="music"?musicVol:voiceVol;if(n)n.gain.value=volume[k]});
+    el.addEventListener("change",()=>{if(k==="voice"&&audible()){const t=audioCtx.currentTime;voice("happy",t+.05,1);voice("chu",t+.65,1)}});
+  }
   $("splash").addEventListener("click",()=>openSplash());
   $("pauseBtn").addEventListener("click",()=>pause());
   $("soundBtn").addEventListener("click",async()=>{
@@ -340,7 +441,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     else if(audioCtx)audioCtx.resume().catch(()=>{});
   });
   // iOS sometimes needs another tap to bring the sound back after a call or an app switch.
-  document.addEventListener("click",()=>{if(audioCtx&&!document.hidden&&audioCtx.state!=="running"&&state!=="running")audioCtx.resume().catch(()=>{})});
+  document.addEventListener("click",()=>{if(audioCtx&&!document.hidden&&(stalled||audioCtx.state!=="running")&&state!=="running"&&!startBusy)(async()=>{const old=audioCtx;await ensureAudio();if(audioCtx!==old&&state!=="running"&&state!=="paused")titleMusic(.05)})()});
   function scheduler(){
     if(state!=="running")return;
     const t=position();
@@ -350,6 +451,17 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     }
   }
   setInterval(scheduler,24);
+  // Keep the picture locked to the sound card, and never let a song run on in silence.
+  let drift=0,seen=-1,seenAt=0;
+  function guard(t){
+    if(ctxZero===null||!audioCtx)return;
+    if(audioCtx.state!=="running"){if(++drift>30){drift=0;pause("音が止まったので、一時停止しました。")}return}
+    if(audioCtx.currentTime!==seen){seen=audioCtx.currentTime;seenAt=clock()}
+    else if(clock()-seenAt>.08){if(clock()-seenAt>.5){seenAt=clock();stalled=true;pause("音が止まったので、一時停止しました。")}return}
+    const heard=audioCtx.currentTime-ctxZero-latency(),d=t-heard;
+    if(Math.abs(d)<.045){drift=0;return}
+    if(++drift>12){if(Math.abs(d)>.6)pause("音が止まったので、一時停止しました。");else anchor+=d;drift=0}
+  }
   function roundRect(x,y,w,h,r,fill,stroke=INK,sw=3){
     g.beginPath();g.roundRect(x,y,w,h,r);if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=sw;g.stroke()}
   }
@@ -407,7 +519,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     ];
     const deep=[["#141a6b","#0b0f45","#1d2a99","#00e7f0"],["#3b0f7a","#23074f","#5a1ab8","#b8ff00"],["#04304f","#021c33","#075078","#ff8a00"],["#7a0b55","#430636","#b81487","#00e7f0"]];
     const [bg,ray1,ray2,ground]=(songKey()==="space"?deep:palettes)[activeLevel%4];
-    const spin=fever()&&!reduce?t*.35:0;
+    const spin=fever()&&!reduce?t*.35:0,joy=state==="running"?position()-joyAt:9,rainbow=joy>=0&&joy<.7;
     g.clearRect(0,0,W,H);g.fillStyle=bg;g.fillRect(0,0,W,H);
     // A deliberately off-centre comic explosion; stable colours, no rapid flashing.
     g.save();
@@ -416,6 +528,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
       const a=i*Math.PI/12+.02+spin,b=a+Math.PI/24;
       path(p=>{p.moveTo(centerX,centerY);p.lineTo(centerX+Math.cos(a)*1100,centerY+Math.sin(a)*1100);p.lineTo(centerX+Math.cos(b)*1100,centerY+Math.sin(b)*1100);p.closePath()},i%2?ray1:ray2,null,0);
     }
+    if(rainbow){g.globalAlpha=Math.min(1,joy*12)*(1-joy/.7)*.9;for(let i=0;i<24;i+=2){const a=i*Math.PI/12+.02+spin+joy*.5,b=a+Math.PI/12;path(p=>{p.moveTo(centerX,centerY);p.lineTo(centerX+Math.cos(a)*1100,centerY+Math.sin(a)*1100);p.lineTo(centerX+Math.cos(b)*1100,centerY+Math.sin(b)*1100);p.closePath()},JOY[(i/2)%5],null,0)}}
     g.globalAlpha=.26;g.fillStyle="#14052d";
     for(let x=11;x<W;x+=22)for(let y=10;y<350;y+=22){g.beginPath();g.arc(x,y,2.3,0,Math.PI*2);g.fill()}
     g.restore();
@@ -530,6 +643,8 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     if(emotion==="dizzy"){
       ellipse(-36,-27,25,31,"#fff",INK,4,-.17);ellipse(30,-28,29,36,"#fff",INK,4,.18);
       spiral(-36,-27,17,"#ff27a8",2.1,3.6);spiral(30,-28,21,"#7f38ff",2.1,4);
+    }else if(emotion==="love"){
+      const b=1+Math.sin(performance.now()/70)*.09;heart(-37,-20,1.75*b,"#ff2ba7",-.12);heart(33,-18,2.1*b,"#ff2ba7",.12);ellipse(-46,-38,5,4,"#fff",null);ellipse(20,-40,6,5,"#fff",null);
     }else if(emotion==="yikes"){
       ellipse(-37,-32,28,38,"#fff",INK,4.5,-.1);ellipse(32,-34,33,43,"#fff",INK,4.5,.1);
       ellipse(-37,-30,4.5,5,INK,null);ellipse(32,-32,5,5.5,INK,null);
@@ -549,7 +664,7 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     ellipse(63,7,19,13,"#ff4ca8",INK,2.5,.15);
     for(let i=0;i<3;i++)line(p=>{p.moveTo(55+i*8,3);p.lineTo(51+i*8,10)},INK,1.9)
     // Crooked, toothy grin. Cute, but deeply strange.
-    if(emotion==="kiss"){
+    if(emotion==="kiss"||emotion==="love"){
       path(p=>{p.moveTo(-24,4);p.quadraticCurveTo(0,15,26,1);p.quadraticCurveTo(31,40,1,40);p.quadraticCurveTo(-23,37,-24,4);p.closePath()},"#35034e",INK,3.8);
       ellipse(2,30,15,10,"#ff39ab",INK,2);
       tooth(-11,9,12,9);tooth(12,8,12,9);
@@ -694,8 +809,19 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     }
   }
   let lastCamera="";
-  function paint(t){
-    const wall=performance.now()/1000, sway=reduce?0:Math.sin(wall*3.1)*4, hop=beatBounce(wall)*9;
+  let contact={x:460,y:280};
+  // White-hot contact burst drawn over the frozen picture.
+  function punch(dt){
+    if(punchKind!=="perfect"&&punchKind!=="good")return;
+    const k=dt/.24,big=punchKind==="perfect",{x,y}=contact;g.save();
+    if(big&&dt<.05&&!reduce){g.globalAlpha=.55*(1-dt/.05);g.fillStyle="#fff";g.fillRect(0,0,W,H)}
+    g.globalAlpha=1-k;g.lineCap="round";
+    for(let i=0;i<(big?16:9);i++){const a=i*Math.PI*2/(big?16:9)+.2,r1=52+k*(big?230:120),r2=r1+(big?120:46)*(1-k)*(i%2?1:.6);
+      for(const [c,w] of [[INK,big?17:11],[big?"#fff":"#b8ff00",big?9:5]]){g.strokeStyle=c;g.lineWidth=w*(1-k*.6);g.beginPath();g.moveTo(x+Math.cos(a)*r1,y+Math.sin(a)*r1);g.lineTo(x+Math.cos(a)*r2,y+Math.sin(a)*r2);g.stroke()}}
+    g.lineWidth=(big?20:9)*(1-k);g.strokeStyle=big?"#ffeb00":"#b8ff00";g.beginPath();g.arc(x,y,40+k*(big?190:90),0,Math.PI*2);g.stroke();g.restore();
+  }
+  function paint(t,wall){
+    const sway=reduce?0:Math.sin(wall*3.1)*4, hop=beatBounce(wall)*9;
     const gameplay=closeUp(), cam=gameplay?"play":"intro";
     if(lastCamera!==cam){$("stage").setAttribute("data-camera",cam);lastCamera=cam}
     back(wall);
@@ -711,32 +837,36 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     if(fever()&&!reduce)for(let i=0;i<9;i++){const k=(wall*.45+i/9)%1;heart(60+i*92+Math.sin(wall*2+i)*18,H+30-k*(H+70),.7+(i%3)*.25,["#ff2ca7","#00efff","#b7ff00"][i%3],Math.sin(wall*3+i)*.3)}
     // Over Pipi's shoulder: Popo's face is enlarged and placed near the center.
     let bx=108,by=285+sway*.55-hop*.7,ax=621,ay=267-sway*.40-hop*.5;
-    let ba=-.018,aa=.015,bscale=1.94,ascale=2.04,be="normal",ae="normal",mouth="idle",away=false;
+    let ba=-.018,aa=.015,bscale=1.94,ascale=2.04,be="normal",ae="normal",mouth="idle",away=false;const joy=t-joyAt,happy=joy>=0&&joy<.75;
     const cueAge=t-lastCue.time, call=["happy","odeko","charge"].includes(lastCue.type);
     if(call&&cueAge<.35){mouth="happy";by-=4;ba=reduce?0:-.035;bscale=1.98}
     if(lastCue.type==="chu"&&cueAge<.23)mouth="chu";
     const nori=t-lastNori;
     if(nori>=0&&nori<.2){const k=Math.sin(nori/.2*Math.PI);by-=26*k;ay-=14*k;ba-=.06*k;mouth="happy"}
-    const event=lastEffect,dt=event?t-event.time:99;let impact=null;
+    const event=lastEffect,dt=event?t-event.time:99;let hitAt=null;
     if(holding){
       // Charging: creep toward the cheek, trembling harder and harder.
       const e=holding.end,k=Math.max(0,Math.min(1,(t-holding.from)/(e.time-holding.from)));
       mouth="chu";be="kiss";bx+=70+48*k+(reduce?0:Math.sin(wall*70)*4*k);by-=8*k;ae=k>.5?"kiss":"normal";
     }else if(event&&dt>=0&&dt<.68){
-      const move=reduce?(dt<.15?0.92:0):Math.max(0,dt<.11?dt/.11:1-(dt-.11)/.57);
+      const move=reduce?(dt<.15?0.92:0):event.type==="sleep"||event.type==="crash"?Math.max(0,dt<.11?dt/.11:1-(dt-.11)/.57):Math.max(0,1-Math.pow(dt/.5,1.6));
       if(event.type==="crash"){away=true;ae="yikes";aa=reduce?0:Math.sin(dt*42)*.05*(1-dt/.68)}
       else if(event.type==="sleep"){be="dizzy";ba=.72*move;const tip=project(bx,by,bscale,ba,145,-3);bx+=(400-tip.x)*move;by+=(435-tip.y)*move}
       else{
         const spot=SPOT[event.at];
         be="kiss";mouth="chu";ae="kiss";ax+=5*move;aa=.065*move;bscale=1.94*(1+.025*move);ba=(event.at==="d"?-.2:.03)*move;
         const target=project(ax,ay,ascale,aa,spot[0],spot[1]),tip=project(bx,by,bscale,ba,147,-3);
-        bx+=(target.x-tip.x)*move;by+=(target.y-tip.y)*move;impact=target;
+        bx+=(target.x-tip.x)*move;by+=(target.y-tip.y)*move;hitAt=target;contact=target;
       }
     }
     // Popo goes behind Pipi in depth; the cropped shoulder is always in the foreground.
+    if(happy&&!holding){   // Popo is over the moon
+      const k=Math.max(0,Math.sin(Math.min(1,joy/.5)*Math.PI));ay-=reduce?0:30*k;aa+=reduce?0:Math.sin(joy*22)*.07*(1-joy/.75);ascale*=1+.05*k;ae="love";
+      for(let i=0;i<10;i++){const a=i*.628+wall*1.6;heart(ax+Math.cos(a)*(235+joy*90),ay+Math.sin(a)*(190+joy*60),1.5-joy,JOY[i%5],Math.sin(a)*.3)}
+    }
     alien(ax,ay,ascale,aa,ae);
     if(away){crash(event.place,dt,wall);return}
-    if(impact&&!reduce&&dt<.24){
+    if(hitAt&&!reduce&&dt<.24){
       g.save();g.globalAlpha=.12;
       birdRear(bx-36,by+8,bscale,ba,mouth,be);
       birdRear(bx-70,by+14,bscale,ba,mouth,be);
@@ -744,8 +874,8 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
     }
     birdRear(bx,by,bscale,ba,mouth,be);
     if(nori>=0&&nori<.3)for(let i=0;i<5;i++)star(190+i*58,110-nori*170+(i%2)*26,15-i%2*4,["#ffeb00","#fff","#00efff"][i%3],INK,nori*6+i,4);
-    if(impact&&dt>.065){burst(impact.x,impact.y,dt,true);if(event.big)for(let i=0;i<8;i++){const an=i*Math.PI/4+dt;heart(impact.x+Math.cos(an)*(60+dt*260),impact.y+Math.sin(an)*(60+dt*200),1.3*(1-dt),"#ff2ca7",an)}}
-    if(!impact){
+    if(hitAt){burst(hitAt.x,hitAt.y,dt+.05,true);if(event.big)for(let i=0;i<8;i++){const an=i*Math.PI/4+dt;heart(hitAt.x+Math.cos(an)*(60+dt*260),hitAt.y+Math.sin(an)*(60+dt*200),1.3*(1-dt),"#ff2ca7",an)}}
+    if(!hitAt){
       // Aim at whatever comes next, so the forehead can be seen coming.
       let next=null;for(const n of data.notes)if(n.status==="pending"&&n.kind!=="n"&&n.time>t-.1){next=n;break}
       const at=next&&next.kind==="d"&&next.time-t<1.4?"d":"c",p=project(ax,ay,ascale,aa,SPOT[at][0],SPOT[at][1]);
@@ -778,12 +908,13 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
   }
   const CALL={happy:["ハッピー！","happy",.43],odeko:["おでこ！","deco",.43],charge:["チャージ！","happy",.4],hai:["ハイ！","happy",.16],hold:["ん〜〜〜","chu",.3],chu:["チュッ！","chu",.27]};
   function frame(){
+    requestAnimationFrame(frame);   // first, so one drawing error can never stop the game
     const t=position();
     if(state==="running"){
       let stage=0;
       for(let i=1;i<data.stages.length;i++)if(t>=data.stages[i].start)stage=i;
       if(stage!==activeLevel)updateStage(stage);
-      expire(t-calib);scheduler();if(data.practice)autoplay(t);
+      guard(t);expire(t-calib);scheduler();if(data.practice)autoplay(t);
       // Cues use the same audio clock as the voice, the moving markers and the input judgment.
       let latest=null;
       for(const c of data.cues){if(c.time>t)break;latest=c}
@@ -796,13 +927,17 @@ const names=Object.keys(window.CUE_VOICES),all=await Promise.all(names.map(decod
       const count=$("countdown");
       let beat=-1;for(let i=0;i<4;i++)if(t>=data.count[i])beat=i;
       if(t<data.introEnd&&beat>=0){count.hidden=false;count.textContent=["3","2","1","GO!"][beat]}else count.hidden=true;
+      if(partyAt!==null&&t>=partyAt){partyAt=null;celebrate(t)}
       const b=$("bubble"),on=bubble&&t>=bubble.at&&t<bubble.at+bubble.len;
       if(on&&b.hidden){b.innerHTML=bubble.html;b.className="bubble "+bubble.cls}
       b.hidden=!on;
       meter(t);
       if(t>=data.duration)finish();
     }
-    paint(t);requestAnimationFrame(frame);
+    const frozen=state==="running"&&t<stopUntil;
+    paint(frozen?lastEffect&&lastEffect.time>=stopUntil-.001?lastEffect.time:stopUntil-stopLen:t,frozen?stopWall:performance.now()/1000);
+    if(state==="running"&&t>=punchAt&&t-punchAt<.24)punch(t-punchAt);
+    paintParty();
   }
   updateStats();updateStage(0);selectSong("happy");requestAnimationFrame(frame);
 })();

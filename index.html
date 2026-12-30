@@ -7,10 +7,10 @@
   <meta name="description" content="ハッピーの掛け声を聞いて、チュッ！のタイミングでタップする宇宙のリズムゲーム。">
   <title>ハッピー☆チュッ！ MADNESS! | 宇宙のリズムゲーム</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23ff2ba7'/><path d='M16 25C3 16 8 7 16 13c8-6 13 3 0 12z' fill='%23ffeb00'/></svg>">
-  <link rel="stylesheet" href="src/style.css?v=3">
-  <script src="src/voice.js?v=3" defer></script>
-  <script src="src/chart.js?v=3" defer></script>
-  <script src="src/game.js?v=3" defer></script>
+  <link rel="stylesheet" href="src/style.css?v=4">
+  <script src="src/voice.js?v=4" defer></script>
+  <script src="src/chart.js?v=4" defer></script>
+  <script src="src/game.js?v=4" defer></script>
 </head>
 <body>
 <button id="splash" class="splash" aria-label="タップしてはじめる（音が出ます）">
@@ -19,6 +19,7 @@
   <span class="splash-tap">TAP!</span>
   <small>♫ 音が出ます</small>
 </button>
+<canvas id="party" class="party" width="1" height="1" aria-hidden="true"></canvas>
 <main class="app" id="app" data-mode="idle">
   <header class="topbar">
     <a href="./" class="brand" aria-label="ハッピー☆チュッ！ ホーム"><span class="brand-orbit">✦</span><span>HAPPY<span class="brand-chu"> CHU!</span></span></a>
@@ -77,6 +78,10 @@
         <button id="practiceBtn" class="practice-btn">はじめてなら <b>れんしゅう</b>（20秒）</button>
         <button id="calibBtn" class="calib-btn" hidden></button>
       </div>
+    </section>
+    <section class="mixer" aria-label="音のバランス">
+      <label>♫ 音楽<input id="vol-music" type="range" min="0" max="80" value="50"></label>
+      <label>💋 声<input id="vol-voice" type="range" min="0" max="100" value="50"></label>
     </section>
     <aside class="side-panel">
       <section class="score-card">

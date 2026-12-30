@@ -13,7 +13,7 @@ class Element{
   focus(){}
   get lastElementChild(){return this.children.at(-1)}
 }
-const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live","app","splash","practiceBtn","altBtn","guide","bubble","fixBtn","calibBtn","decoBtn","song-happy","song-space","best-happy","best-space"];
+const ids=["scene","stage","best","soundBtn","levelTag","levelName","pauseBtn","callout","judgment","countdown","overlay","overlaySymbol","overlayTitle","overlayText","overlaySmall","startBtn","meter","markers","hitBtn","hitLabel","score","combo","perfect","progressText","progressBar","levels","live","app","splash","practiceBtn","altBtn","guide","bubble","fixBtn","calibBtn","decoBtn","song-happy","song-space","best-happy","best-space","party","vol-music","vol-voice"];
 const els=Object.fromEntries(ids.map(id=>[id,new Element()]));
 for(let i=0;i<4;i++){const el=new Element();el.appendChild(new Element());els.levels.appendChild(el)}
 // Optional native Canvas rendering for an artwork preview. The regression test also works without native canvas.
@@ -24,7 +24,7 @@ els.scene.getContext=()=>drawing;
 let time=0,raf, storage={};
 const window={HappyChart:require("../src/chart"),addEventListener(name,fn){this[name]=fn}};
 const context=vm.createContext({
-  window,document:{getElementById:id=>els[id],createElement:()=>new Element(),addEventListener(){},hidden:false},
+  window,document:{getElementById:id=>els[id],createElement:()=>new Element(),addEventListener(){},hidden:false},location:{protocol:"http:"},
   performance:{now:()=>time*1000},matchMedia:()=>({matches:false}),
   requestAnimationFrame:f=>raf=f,setInterval(){},setTimeout:()=>{},
   localStorage:{getItem:k=>storage[k],setItem:(k,v)=>storage[k]=v},console,atob
@@ -70,6 +70,7 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  const shift=4+1.5; // resuming gives a 1.5 s run-up
  frame(c.notes[1].time+shift);tap();
  assert.equal(els.perfect.textContent,2);
+ // Pausing right after a hit rewinds past it; drawing must survive that.
  // Skip third target and allow it to expire.
  frame(c.notes[2].time+c.notes[2].window+.01+shift);
  assert.ok(els.judgment.innerHTML.includes("スルー"));
@@ -110,5 +111,10 @@ function tap(){els.hitBtn.listeners.pointerdown({button:0,preventDefault(){}})}
  for(const n of sc.notes){if(n===h)break;frame(s1+n.time);play(n)}
  frame(s1+h.time);tap();frame(s1+h.time+.3);up();
  assert.ok(els.judgment.innerHTML.includes("離すの早い"));
+ // Pause right after a kiss: the rewind goes back before the hit, and drawing must survive it.
+ els.altBtn.listeners.click();els.pauseBtn.listeners.click();els.altBtn.listeners.click();els["song-happy"].listeners.click();
+ await els.hitBtn.listeners.click({detail:1});const s2=time,hc=chart();
+ frame(s2+hc.notes[0].time);tap();frame(s2+hc.notes[0].time+.1);els.pauseBtn.listeners.click();await els.startBtn.listeners.click();
+ const s3=time;for(let i=0;i<120;i++)frame(s3+i/60);
  console.log("PASS: practice, complete run, successful timing, misses, pause/resume, high score, retry and Canvas draw.");
 })().catch(e=>{console.error(e);process.exitCode=1});

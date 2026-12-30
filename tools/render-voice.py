@@ -79,7 +79,11 @@ if __name__ == "__main__":
             w.writeframes((y * 32767).astype("<i2").tobytes())
         out[name] = base64.b64encode(buf.getvalue()).decode()
         print(name, "%.2fs" % (len(x) / SR), "lead", lead[name])
+        if name == "happy":  # where ピー starts, so the game can put it exactly on the half beat
+            quiet = np.where((env < env.max() * .04) & (np.arange(len(env)) > .1 * SR))[0]; gap = quiet[0]
+            pi = gap + np.argmax(env[gap:] > env.max() * .12); split = [round(gap / SR, 3), round(float(pi / SR), 3)]
+            print("  ハッ ends %.3f, ピー starts %.3f" % tuple(split))
     (ROOT / "src/voice.js").write_text(
         '// Voice: HTS Voice "Mei" (c) 2009-2013 Nagoya Institute of Technology, CC BY 3.0, modified. See tools/render-voice.py\n'
         "// VOICE_LEAD: seconds from the start of the clip to its audible attack.\n"
-        "window.CUE_VOICES = " + json.dumps(out, separators=(",", ":")) + ";\nwindow.VOICE_LEAD = " + json.dumps(lead) + ";\n")
+        "window.CUE_VOICES = " + json.dumps(out, separators=(",", ":")) + ";\nwindow.VOICE_LEAD = " + json.dumps(lead) + ";\nwindow.HAPPY_SPLIT = " + json.dumps(split) + ";\n")
